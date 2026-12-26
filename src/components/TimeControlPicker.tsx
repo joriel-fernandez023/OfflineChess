@@ -1,10 +1,17 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { useState } from 'react'
-import { TIME_PRESETS, timeControlKey, type TimePreset } from '../game/timeControls'
+import {
+  DEFAULT_TIME_CONTROL,
+  NO_TIMER_CONTROL,
+  TIME_PRESETS,
+  isUntimed,
+  timeControlKey,
+  type TimePreset,
+} from '../game/timeControls'
 import type { TimeControl } from '../game/types'
 import { cx } from '../lib/cx'
 import { clickSound } from '../settings/sound'
-import { ChevronRightIcon, ClockIcon } from './Icons'
+import { ChevronRightIcon, ClockIcon, InfinityIcon } from './Icons'
 
 interface TimeControlPickerProps {
   value: TimeControl
@@ -18,6 +25,7 @@ function isPresetKey(key: string): boolean {
 }
 
 export function TimeControlPicker({ value, onChange }: TimeControlPickerProps) {
+  const untimed = isUntimed(value)
   const currentKey = timeControlKey(value)
   const currentIsPreset = isPresetKey(currentKey)
   // Custom mode stays active even when the chosen values happen to match a preset.
@@ -27,14 +35,19 @@ export function TimeControlPicker({ value, onChange }: TimeControlPickerProps) {
   const choosePreset = (preset: TimePreset) => {
     clickSound()
     setCustomActive(false)
-    onChange({ minutes: preset.minutes, incrementSeconds: preset.incrementSeconds })
+    onChange(
+      preset.untimed
+        ? { ...NO_TIMER_CONTROL }
+        : { minutes: preset.minutes, incrementSeconds: preset.incrementSeconds },
+    )
   }
 
   const chooseCustom = () => {
     clickSound()
     setCustomActive(true)
-    // Keep the current clock values as the starting point for customisation.
-    onChange({ ...value })
+    // Keep the current clock values as the starting point, or fall back to the
+    // default clock when leaving the untimed option.
+    onChange(untimed ? { ...DEFAULT_TIME_CONTROL } : { ...value })
   }
 
   const setMinutes = (minutes: number) => {
@@ -54,22 +67,27 @@ export function TimeControlPicker({ value, onChange }: TimeControlPickerProps) {
           <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Time control</div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="font-mono text-2xl font-semibold leading-none tracking-tight text-[var(--text)]">
-              {value.minutes} + {value.incrementSeconds}
+              {untimed ? 'No timer' : `${value.minutes} + ${value.incrementSeconds}`}
             </span>
             <span className="text-xs text-[var(--muted)]">
-              {preset ? `${preset.category} · minutes + increment` : 'Custom · minutes + increment'}
+              {untimed
+                ? 'Untimed · play at your own pace'
+                : preset
+                  ? `${preset.category} · minutes + increment`
+                  : 'Custom · minutes + increment'}
             </span>
           </div>
         </div>
         <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/60 px-2.5 py-1 text-[11px] text-[var(--muted)]">
-          <ClockIcon className="h-3.5 w-3.5" />
-          Both sides
+          {untimed ? <InfinityIcon className="h-3.5 w-3.5" /> : <ClockIcon className="h-3.5 w-3.5" />}
+          {untimed ? 'No clock' : 'Both sides'}
         </span>
       </div>
 
       <div className="mt-4 grid grid-cols-3 gap-2" role="group" aria-label="Time control presets">
         {TIME_PRESETS.map((item) => {
           const selected = selection === item.id
+          const isUntimedPreset = item.untimed === true
           return (
             <button
               key={item.id}
@@ -78,22 +96,44 @@ export function TimeControlPicker({ value, onChange }: TimeControlPickerProps) {
               onClick={() => choosePreset(item)}
               className={cx(
                 'group cursor-pointer rounded-2xl border px-2 py-2.5 text-center transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] active:scale-[0.97]',
+                isUntimedPreset && 'col-span-2 flex items-center justify-center gap-2 py-2',
                 selected
                   ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-[0_10px_26px_-18px_var(--accent-glow)]'
                   : 'border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-3)]',
               )}
             >
-              <span
-                className={cx(
-                  'block font-mono text-[15px] font-semibold leading-none',
-                  selected ? 'text-[var(--accent)]' : 'text-[var(--text)]',
-                )}
-              >
-                {item.minutes} + {item.incrementSeconds}
-              </span>
-              <span className="mt-1 block text-[9px] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
-                {item.category}
-              </span>
+              {isUntimedPreset ? (
+                <>
+                  <InfinityIcon
+                    className={cx('h-4.5 w-4.5 shrink-0', selected ? 'text-[var(--accent)]' : 'text-[var(--muted)]')}
+                  />
+                  <span
+                    className={cx(
+                      'font-mono text-[15px] font-semibold leading-none',
+                      selected ? 'text-[var(--accent)]' : 'text-[var(--text)]',
+                    )}
+                  >
+                    No timer
+                  </span>
+                  <span className="hidden text-[9px] font-bold uppercase tracking-[0.14em] text-[var(--muted)] min-[380px]:inline">
+                    Untimed
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={cx(
+                      'block font-mono text-[15px] font-semibold leading-none',
+                      selected ? 'text-[var(--accent)]' : 'text-[var(--text)]',
+                    )}
+                  >
+                    {item.minutes} + {item.incrementSeconds}
+                  </span>
+                  <span className="mt-1 block text-[9px] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
+                    {item.category}
+                  </span>
+                </>
+              )}
             </button>
           )
         })}

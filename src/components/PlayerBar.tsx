@@ -18,19 +18,21 @@ interface PlayerBarProps {
   materialAdvantage: number
   thinking?: boolean
   isEngine?: boolean
+  /** When true, no clock runs; the clock box shows "No timer" instead of digits. */
+  untimed?: boolean
 }
 
-function useClockDisplay(clock: ChessClock, side: Color): number {
+function useClockDisplay(clock: ChessClock, side: Color, untimed: boolean): number {
   const [now, setNow] = useState(() => Date.now())
   const isActive = clock.active === side
 
   useEffect(() => {
-    if (!isActive) return
+    if (!isActive || untimed) return
     const id = window.setInterval(() => setNow(Date.now()), 100)
     return () => window.clearInterval(id)
-  }, [isActive, clock.lastTick])
+  }, [isActive, clock.lastTick, untimed])
 
-  return remainingFor(clock, side, isActive ? now : 0)
+  return untimed ? 0 : remainingFor(clock, side, isActive ? now : 0)
 }
 
 export function PlayerBar({
@@ -44,9 +46,10 @@ export function PlayerBar({
   materialAdvantage,
   thinking = false,
   isEngine = false,
+  untimed = false,
 }: PlayerBarProps) {
-  const remaining = useClockDisplay(clock, side)
-  const lowTime = active && remaining < 20000
+  const remaining = useClockDisplay(clock, side, untimed)
+  const lowTime = !untimed && active && remaining < 20000
   const precision = remaining < 20000 ? 'tenths' : 'seconds'
   const sortedCaptured = [...captured].sort((a, b) => PIECE_VALUES[b] - PIECE_VALUES[a])
 
@@ -120,14 +123,25 @@ export function PlayerBar({
         )}
         aria-label={`${side === 'w' ? 'White' : 'Black'} clock`}
       >
-        <span
-          className={cx(
-            'font-mono text-[22px] font-semibold leading-none tracking-tight tabular-nums sm:text-2xl',
-            active ? (lowTime ? 'text-[var(--danger)]' : 'text-[var(--text)]') : 'text-[var(--muted)]',
-          )}
-        >
-          {formatClock(remaining, precision)}
-        </span>
+        {untimed ? (
+          <span
+            className={cx(
+              'font-mono text-[15px] font-semibold leading-none tracking-tight sm:text-base',
+              active ? 'text-[var(--text)]' : 'text-[var(--muted)]',
+            )}
+          >
+            No timer
+          </span>
+        ) : (
+          <span
+            className={cx(
+              'font-mono text-[22px] font-semibold leading-none tracking-tight tabular-nums sm:text-2xl',
+              active ? (lowTime ? 'text-[var(--danger)]' : 'text-[var(--text)]') : 'text-[var(--muted)]',
+            )}
+          >
+            {formatClock(remaining, precision)}
+          </span>
+        )}
         <span className="mt-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-[var(--muted)]">
           {active ? (thinking ? 'Thinking' : 'To move') : 'Waiting'}
         </span>

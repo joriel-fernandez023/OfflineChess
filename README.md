@@ -16,8 +16,8 @@ Built with React 19, TypeScript, Vite, Tailwind CSS 4, `chess.js`, a local Stock
 
 - **Two modes only** — Single Player against Stockfish, or Local Multiplayer for two people on one screen.
 - **Eleven single-player opponents** — from Beginner to Modern Chess Engine, each with its own distinct engine profile.
-- **Adjustable clocks in both modes** — nine presets plus a custom time control (1–90 minutes per side, 0–60 seconds
-  increment per move).
+- **Adjustable clocks in both modes** — nine timed presets, a **No timer** option (untimed casual play) and a custom
+  time control (1–90 minutes per side, 0–60 seconds increment per move).
 - **Complete rules** — legal move generation, castling, en passant, promotion with a piece picker, check, checkmate,
   stalemate, threefold repetition, the fifty-move rule and insufficient material (handled by `chess.js`).
 - **Board orientation** — in Single Player your chosen colour always stays at the bottom (White, Black or Random).
@@ -47,8 +47,8 @@ Built with React 19, TypeScript, Vite, Tailwind CSS 4, `chess.js`, a local Stock
 
 - Click a piece, then click its destination square (legal targets are marked; captures are ringed).
 - Or drag a piece onto its destination.
-- When a pawn reaches the last rank, pick Queen, Rook, Bishop or Knight. Cancel (or Escape) aborts the move. Your clock
-  keeps running while the picker is open.
+- When a pawn reaches the last rank, pick Queen, Rook, Bishop or Knight. Cancel (or Escape) aborts the move. In timed
+  games your clock keeps running while the picker is open.
 - **Resign** ends the game (in Local Multiplayer you choose who resigns). After the result dialog opens, **Analyze game**
   reviews the finished game, **Rematch** starts a fresh game with the same settings, **Change setup** returns to setup
   with your previous choices and **Main menu** leaves the game. Leaving or resigning asks for confirmation first.
@@ -60,12 +60,12 @@ Built with React 19, TypeScript, Vite, Tailwind CSS 4, `chess.js`, a local Stock
 1. Choose **Play → Single Player**.
 2. Pick one of the eleven opponents.
 3. Pick your side: White, Black or Random.
-4. Pick a time control, then **Start game**.
+4. Pick a time control (or **No timer**), then **Start game**.
 
 The Stockfish engine loads in a Web Worker; opponent cards become interactive once "Stockfish is ready" appears.
 Your chosen colour is always shown at the bottom of the board, including when you play Black and the engine moves
 first. The engine's search time is capped by both its level and your remaining clock, so it will not flag itself by
-thinking too long on a short clock.
+thinking too long on a short clock. With **No timer**, Stockfish thinks up to its normal level limit instead.
 
 | # | Opponent | Style | How it plays |
 | - | -------- | ----- | ------------ |
@@ -88,11 +88,12 @@ limiter off. The exact profiles live in `src/game/levels.ts`.
 ### Local Multiplayer
 
 1. Choose **Play → Local Multiplayer**.
-2. Adjust the time control and select **Start game**. There are no difficulty, color or online options.
+2. Adjust the time control (including **No timer**) and select **Start game**. There are no difficulty, color or online
+   options.
 
-White moves first, with White at the bottom of the board. Both players share the board and clocks. After every move the
-board flips so the player whose turn it is sits at the bottom: after White's move Black is at the bottom, after Black's
-reply White is at the bottom, and so on. When the game ends, choose **Analyze game**, **Rematch**, **Change setup**
+White moves first, with White at the bottom of the board. Both players share the board and clocks (or play untimed).
+After every move the board flips so the player whose turn it is sits at the bottom: after White's move Black is at the
+bottom, after Black's reply White is at the bottom, and so on. When the game ends, choose **Analyze game**, **Rematch**, **Change setup**
 (which reopens Local Multiplayer setup with your previous time control) or **Main menu**.
 
 ### Post-game analysis
@@ -124,12 +125,15 @@ Analysis never feeds back into live play: evaluations stay hidden until the game
 | 3 + 0, 3 + 2, 5 + 0, 5 + 3 | Blitz |
 | 10 + 0, 10 + 5, 15 + 10 | Rapid |
 | 30 + 0 | Classical |
+| No timer | Untimed |
 
-**Custom** lets you set minutes per side (1–90) and increment per move (0–60 seconds). The active side's clock counts
-down in real time; when a move is completed the elapsed time is deducted and the increment is added, then the clock
-passes to the opponent. A clock that reaches zero loses on time unless the opponent has already been checkmated, in
-which case the checkmate stands. Clocks show tenths of a second under 20 seconds and freeze when the game ends.
-Checkmate, flag fall, resignation and automatic draws decide the result; kings are never captured.
+**No timer** is available in both Single Player and Local Multiplayer: no clock runs, both player bars read
+"No timer", and nobody can lose on time. **Custom** lets you set minutes per side (1–90) and increment per move
+(0–60 seconds). The active side's clock counts down in real time; when a move is completed the elapsed time is
+deducted and the increment is added, then the clock passes to the opponent. A clock that reaches zero loses on time
+unless the opponent has already been checkmated, in which case the checkmate stands. Clocks show tenths of a second
+under 20 seconds and freeze when the game ends. Checkmate, flag fall (timed games only), resignation and automatic
+draws decide the result; kings are never captured.
 
 ### Sound, themes and fullscreen
 
@@ -238,12 +242,14 @@ The check verifies:
   persisted, updating `meta[name="theme-color"]`), On/Off switch knobs that stay inside their tracks in both states,
   fullscreen On/Off round-trip, the sound switch, volume slider persistence, and that the Web Audio context actually
   starts and produces click sounds;
-- all eleven opponent names in order, interactive selection and engine readiness, side selection, presets, custom time
-  inputs and a full single-player game with an engine reply, running clock, resign, locked result and rematch;
+- all eleven opponent names in order, interactive selection and engine readiness, side selection, presets, No timer,
+  custom time inputs and a full single-player game with an engine reply, running clock, resign, locked result and
+  rematch, plus an untimed single-player game that keeps playing after an hour-long clock jump;
 - a single-player game as Black with a flipped board (chosen colour at the bottom) and an engine opening move;
 - local multiplayer rule flows with measured audio cues: quiet moves, castling, captures, check, en passant, promotion
   picker, Scholar's mate, locked result dialog, post-game analysis (progress, classifications, mate review, keyboard
-  stepping and returning to the result), rematch, resignation, "Change setup" and flag fall;
+  stepping and returning to the result), rematch, resignation, "Change setup" and flag fall, plus an untimed local game
+  that never flags even after a 24-hour clock jump;
 - board auto-flipping in Local Multiplayer (White at the bottom first, then flipping to the side to move after each
   move);
 - manifest fields, icon files and dimensions, service-worker control, precache contents (including the engine JS/WASM),

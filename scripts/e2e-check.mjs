@@ -670,7 +670,17 @@ async function main() {
     const presetGroup = page.getByRole('group', { name: 'Time control presets' })
     const presetNames = await presetGroup.getByRole('button').allInnerTexts()
     console.log('  time presets:', presetNames.map((text) => normalize(text).replace(' ', ': ')).join(', '))
-    assert(presetNames.length === 10, 'Expected nine presets plus Custom')
+    assert(presetNames.length === 11, 'Expected nine timed presets plus No timer and Custom')
+    const noTimerPreset = presetGroup.getByRole('button', { name: /^No timer/ })
+    assert((await noTimerPreset.count()) === 1, 'Time control should offer a No timer preset')
+    await noTimerPreset.click()
+    assert((await noTimerPreset.getAttribute('aria-pressed')) === 'true', 'No timer preset should be selected')
+    assert(
+      (await page.locator('main').innerText()).includes('No timer — take as long as you like.'),
+      'Single-player start caption should mention no timer',
+    )
+    await checkNoOverflow(page, 'single setup with no timer')
+    await shot('04-setup-no-timer.png')
     await presetGroup.getByRole('button', { name: /^Custom/ }).click()
     await setRange(page.locator('#custom-minutes'), 2)
     await setRange(page.locator('#custom-increment'), 1)
@@ -743,6 +753,48 @@ async function main() {
     await page.getByRole('dialog').getByRole('heading', { name: 'Leave this game?' }).waitFor()
     await page.getByRole('dialog').getByRole('button', { name: 'Keep playing', exact: true }).click()
     await page.getByRole('dialog').waitFor({ state: 'detached' })
+    await leaveToMenu()
+
+    // ------------------------------------------------------------------
+    // 3b. Single Player: No timer never runs out
+    // ------------------------------------------------------------------
+    console.log('3b. Single player: No timer')
+    await clickButton(/^Play/)
+    await clickButton(/Single Player/)
+    await page.getByRole('heading', { name: 'Choose your opponent.' }).waitFor()
+    await page.getByText('Stockfish is ready').waitFor({ timeout: 30000 })
+    await page.getByRole('group', { name: 'Opponent difficulty' }).getByRole('button').nth(0).click()
+    await page.getByRole('group', { name: 'Time control presets' }).getByRole('button', { name: /^No timer/ }).click()
+    await page.getByText('No timer — take as long as you like.').waitFor()
+    await clickButton('Start game')
+    await page.getByRole('grid', { name: 'Chess board' }).waitFor()
+    for (const color of ['White', 'Black']) {
+      const text = normalize(await page.locator(`[aria-label="${color} clock"]`).innerText())
+      assert(text.includes('No timer'), `${color} clock should read No timer in a single-player untimed game, got "${text}"`)
+    }
+    await page.evaluate(() => {
+      window.__realDateNow = Date.now
+      const realNow = Date.now.bind(Date)
+      Date.now = () => realNow() + 3_600_000
+    })
+    try {
+      await move('e2', 'e4')
+      await waitForPlies(2)
+      await page.waitForTimeout(500)
+      assert((await page.getByRole('dialog').count()) === 0, 'Untimed single-player game must not end on time')
+      assert((await statusText()).includes('Your move'), 'Untimed single-player game should continue normally')
+    } finally {
+      await page.evaluate(() => {
+        Date.now = window.__realDateNow
+        delete window.__realDateNow
+      })
+    }
+    assert(/^1\. e4 \S+/.test(await movesText()), `Untimed single-player opening missing: ${await movesText()}`)
+    for (const color of ['White', 'Black']) {
+      const text = normalize(await page.locator(`[aria-label="${color} clock"]`).innerText())
+      assert(text.includes('No timer'), `${color} clock should still read No timer after moves, got "${text}"`)
+    }
+    await shot('05b-single-no-timer.png')
     await leaveToMenu()
 
     // ------------------------------------------------------------------
@@ -1046,6 +1098,58 @@ async function main() {
     await shot('13-result-timeout.png')
     await timeoutDialog.getByRole('button', { name: 'Main menu', exact: true }).click()
     await waitForMenu()
+
+    // ------------------------------------------------------------------
+    // 10b. Local multiplayer: No timer never flags, even after a huge jump
+    // ------------------------------------------------------------------
+    console.log('10b. Local multiplayer: No timer')
+    await startLocalGame(/^No timer/)
+    await checkSquareBoard(page, 'untimed local board')
+    for (const color of ['White', 'Black']) {
+      const text = normalize(await page.locator(`[aria-label="${color} clock"]`).innerText())
+      assert(text.includes('No timer'), `${color} clock should read No timer in an untimed local game, got "${text}"`)
+    }
+    assert((await statusText()).includes('White to move'), 'Untimed local game should start with White to move')
+    await move('e2', 'e4')
+    await waitForPlies(1)
+    assert((await statusText()).includes('Black to move'), 'Untimed local game should hand the turn to Black')
+    await page.evaluate(() => {
+      window.__realDateNow = Date.now
+      const realNow = Date.now.bind(Date)
+      Date.now = () => realNow() + 24 * 60 * 60 * 1000
+    })
+    try {
+      await move('e7', 'e5')
+      await waitForPlies(2)
+      await page.waitForTimeout(600)
+      assert((await page.getByRole('dialog').count()) === 0, 'Untimed local game must never end on time')
+      assert((await statusText()).includes('White to move'), 'Untimed local game should keep playing after the clock jump')
+    } finally {
+      await page.evaluate(() => {
+        Date.now = window.__realDateNow
+        delete window.__realDateNow
+      })
+    }
+    for (const color of ['White', 'Black']) {
+      const text = normalize(await page.locator(`[aria-label="${color} clock"]`).innerText())
+      assert(text.includes('No timer'), `${color} clock should still read No timer, got "${text}"`)
+    }
+    await checkSquareBoard(page, 'untimed local board after moves')
+    await shot('13b-local-no-timer.png')
+    await clickButton('Resign')
+    const untimedResign = page.getByRole('dialog')
+    await untimedResign.getByRole('heading', { name: 'Who resigns?' }).waitFor()
+    await untimedResign.getByRole('button', { name: 'White', exact: true }).click()
+    const noTimerResult = await waitForResult('Black wins')
+    const noTimerResultText = normalize(await noTimerResult.innerText())
+    assert(
+      noTimerResultText.includes('No timer') && noTimerResultText.includes('Local Multiplayer'),
+      `Untimed result should summarise No timer and Local Multiplayer: ${noTimerResultText}`,
+    )
+    assert(!noTimerResultText.includes('ran out of time'), 'Untimed game cannot end on time')
+    await noTimerResult.getByRole('button', { name: 'Main menu', exact: true }).click()
+    await waitForMenu()
+    console.log('  untimed clocks never ran out, even with a 24-hour time jump')
 
     // ------------------------------------------------------------------
     // 11. PWA install assets, service worker precache and offline play

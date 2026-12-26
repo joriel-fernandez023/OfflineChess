@@ -3,10 +3,14 @@ import {
   CUSTOM_INCREMENT,
   CUSTOM_MINUTES,
   DEFAULT_TIME_CONTROL,
+  NO_TIMER_CONTROL,
   TIME_PRESETS,
+  UNTIMED_ID,
   clampTimeControl,
   describeTimeControl,
+  isUntimed,
   timeControlKey,
+  timeControlLabel,
 } from '../src/game/timeControls'
 
 describe('time controls', () => {
@@ -21,9 +25,22 @@ describe('time controls', () => {
       '10+5',
       '15+10',
       '30+0',
+      'untimed',
     ])
     expect(new Set(TIME_PRESETS.map((preset) => preset.id)).size).toBe(TIME_PRESETS.length)
     expect(DEFAULT_TIME_CONTROL).toEqual({ minutes: 10, incrementSeconds: 0 })
+  })
+
+  it('offers a no-timer option in every mode', () => {
+    const noTimer = TIME_PRESETS.find((preset) => preset.untimed)
+    expect(noTimer).toMatchObject({ id: UNTIMED_ID, name: 'No timer', category: 'Untimed' })
+    expect(NO_TIMER_CONTROL).toEqual({ minutes: 0, incrementSeconds: 0, untimed: true })
+    expect(isUntimed(NO_TIMER_CONTROL)).toBe(true)
+    expect(isUntimed(DEFAULT_TIME_CONTROL)).toBe(false)
+    expect(timeControlKey(NO_TIMER_CONTROL)).toBe(UNTIMED_ID)
+    expect(timeControlLabel(NO_TIMER_CONTROL)).toBe('No timer')
+    expect(timeControlLabel({ minutes: 3, incrementSeconds: 2 })).toBe('3 + 2')
+    expect(clampTimeControl(NO_TIMER_CONTROL)).toEqual(NO_TIMER_CONTROL)
   })
 
   it('builds a stable key from minutes and increment', () => {
@@ -54,5 +71,6 @@ describe('time controls', () => {
 
   it('describes a time control in plain language', () => {
     expect(describeTimeControl({ minutes: 3, incrementSeconds: 2 })).toBe('3 min + 2 sec increment')
+    expect(describeTimeControl(NO_TIMER_CONTROL)).toBe('No timer - play at your own pace')
   })
 })

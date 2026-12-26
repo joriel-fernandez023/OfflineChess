@@ -9,6 +9,8 @@ export interface TimeControl {
   minutes: number
   /** Seconds added after a player completes a move. */
   incrementSeconds: number
+  /** When true, the game is untimed: no clock runs and nobody can flag. */
+  untimed?: boolean
 }
 
 export type GameEndReason =

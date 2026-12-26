@@ -65,6 +65,17 @@ describe('chess clock', () => {
     expect(result.clock.active).toBeNull()
   })
 
+  it('never flags an untimed game no matter how long a move takes', () => {
+    const untimed = createClock(Number.POSITIVE_INFINITY, 0)
+    const result = applyMoveToClock(untimed, 'w', 86_400_000, 0)
+    expect(result.flagged).toBe(false)
+    expect(result.clock.active).toBe('b')
+    expect(remainingFor(result.clock, 'w', 999_999_999)).toBe(Number.POSITIVE_INFINITY)
+    const frozen = freezeClock(result.clock, 2_000_000)
+    expect(frozen.active).toBeNull()
+    expect(frozen.w).toBe(Number.POSITIVE_INFINITY)
+  })
+
   it('freezes both clocks at their current values', () => {
     const clock = createClock(30_000, 0)
     const frozen = freezeClock(clock, 7_500)

@@ -5,7 +5,7 @@ import { engineMoveToCoordinates, boardOrientationFor, getStockfish, type Promot
 import { computeThinkBudget, getLevel } from '../game/levels'
 import { getResultCopy } from '../game/resultCopy'
 import { buildSnapshot, initialSnapshot, type GameSnapshot } from '../game/rules'
-import { TIME_PRESETS, timeControlKey } from '../game/timeControls'
+import { TIME_PRESETS, isUntimed, timeControlKey, timeControlLabel } from '../game/timeControls'
 import type { Color, GameConfig, GameResult } from '../game/types'
 import { cx } from '../lib/cx'
 import { capturedValue } from '../lib/pieces'
@@ -22,6 +22,7 @@ import {
   CpuIcon,
   CrownIcon,
   FlagIcon,
+  InfinityIcon,
   RotateIcon,
 } from '../components/Icons'
 import { PieceIcon } from '../components/PieceIcon'
@@ -85,8 +86,11 @@ function presentTimeCategory(config: GameConfig): string {
 }
 
 export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: GameScreenProps) {
-  const incrementMs = config.timeControl.incrementSeconds * 1000
-  const initialMs = config.timeControl.minutes * 60_000
+  const untimed = isUntimed(config.timeControl)
+  const incrementMs = untimed ? 0 : config.timeControl.incrementSeconds * 1000
+  // Untimed games use an unreachable clock so turn tracking keeps working
+  // while flag fall, low-time warnings and ticking are all bypassed.
+  const initialMs = untimed ? Number.POSITIVE_INFINITY : config.timeControl.minutes * 60_000
   const level = config.difficulty ? getLevel(config.difficulty) : null
 
   const [chess] = useState(() => new Chess())
@@ -212,7 +216,7 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
   // Flag fall: check the active clock frequently. Remaining time is always derived
   // from timestamps, so throttled timers in background tabs cannot add time.
   useEffect(() => {
-    if (snapshot.status !== 'playing') return
+    if (untimed || snapshot.status !== 'playing') return
     const id = window.setInterval(() => {
       const currentClock = clockRef.current
       const active = currentClock.active
@@ -224,7 +228,7 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
       endGame({ winner: otherColor(active), reason: 'timeout' }, frozen)
     }, 50)
     return () => window.clearInterval(id)
-  }, [snapshot.status, endGame])
+  }, [snapshot.status, endGame, untimed])
 
   // Engine turn.
   useEffect(() => {
@@ -233,8 +237,9 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
 
     let cancelled = false
 
-    const remaining = remainingFor(clockRef.current, snapshot.turn, Date.now())
-    const budgetMs = computeThinkBudget(level, remaining, incrementMs)
+    const budgetMs = untimed
+      ? level.profile.maxThinkMs
+      : computeThinkBudget(level, remainingFor(clockRef.current, snapshot.turn, Date.now()), incrementMs)
 
     engine
       .chooseMove({ fen: snapshot.fen, profile: level.profile, budgetMs })
@@ -273,6 +278,7 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
     snapshot.fen,
     snapshot.status,
     snapshot.turn,
+    untimed,
   ])
 
   // Reveal the result dialog after a short pause so the final position can be seen.
@@ -487,15 +493,15 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
         </div>
         <div className="flex items-center justify-end gap-2 text-[11px] font-semibold text-[var(--muted)]">
           <span className="hidden items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 sm:inline-flex">
-            <ClockIcon className="h-3.5 w-3.5" />
-            {config.timeControl.minutes} + {config.timeControl.incrementSeconds}
+            {untimed ? <InfinityIcon className="h-3.5 w-3.5" /> : <ClockIcon className="h-3.5 w-3.5" />}
+            {timeControlLabel(config.timeControl)}
           </span>
         </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center gap-5 px-3.5 pb-8 sm:px-6 lg:flex-row lg:items-start lg:justify-center lg:gap-8">
         <section className="flex w-full max-w-[640px] flex-col gap-2.5 lg:w-[min(66vh,640px)] lg:max-w-none lg:shrink-0">
-          <PlayerBar side={topColor} {...topPlayer} />
+          <PlayerBar side={topColor} {...topPlayer} untimed={untimed} />
           <div className="rounded-[22px] border border-[var(--border-strong)] bg-[var(--board-frame)] p-2 shadow-[0_34px_80px_-34px_rgba(0,0,0,0.85)] sm:p-2.5">
             <Board
               board={snapshot.board}
@@ -511,7 +517,7 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
               onDropOnSquare={handleDropOnSquare}
             />
           </div>
-          <PlayerBar side={bottomColor} {...bottomPlayer} />
+          <PlayerBar side={bottomColor} {...bottomPlayer} untimed={untimed} />
         </section>
 
         <aside className="flex w-full max-w-[640px] flex-col gap-3 lg:w-[330px] lg:max-w-none lg:shrink-0">
@@ -553,6 +559,8 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
                   <FlagIcon className="h-4 w-4" />
                 ) : snapshot.inCheck ? (
                   <AlertIcon className="h-4 w-4" />
+                ) : untimed ? (
+                  <InfinityIcon className="h-4 w-4" />
                 ) : (
                   <ClockIcon className="h-4 w-4" />
                 )}
@@ -583,7 +591,9 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
                 </div>
                 <div className="mt-0.5 truncate text-xs text-[var(--muted)]">
                   {snapshot.status === 'over'
-                    ? 'The clocks are stopped.'
+                    ? untimed
+                      ? 'This game was untimed.'
+                      : 'The clocks are stopped.'
                     : isSingle
                       ? `${level?.name ?? 'Stockfish'} · ${level?.strength ?? 'Engine'}`
                       : 'Both players share this screen.'}
@@ -594,7 +604,9 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
             {engineFailed && (
               <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] p-3">
                 <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  {engineError} Your clock is still running while it is Stockfish&apos;s turn.
+                  {untimed
+                    ? 'Stockfish could not answer. Try loading it again.'
+                    : `${engineError} Your clock is still running while it is Stockfish's turn.`}
                 </p>
                 <Button variant="secondary" size="sm" onClick={handleRetryEngine} className="shrink-0">
                   <RotateIcon className="h-3.5 w-3.5" />
@@ -607,10 +619,10 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
               <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)]/50 px-3.5 py-3">
                 <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--muted)]">Time</div>
                 <div className="mt-1 font-mono text-lg font-semibold leading-none text-[var(--text)]">
-                  {config.timeControl.minutes} + {config.timeControl.incrementSeconds}
+                  {timeControlLabel(config.timeControl)}
                 </div>
                 <div className="mt-1.5 text-[11px] text-[var(--muted)]">
-                  {timeCategory} · min + sec
+                  {untimed ? 'No clock · no flag fall' : `${timeCategory} · min + sec`}
                 </div>
               </div>
               <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)]/50 px-3.5 py-3">
@@ -703,7 +715,9 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
             Choose your piece
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
-            Your pawn reached the final rank. Your clock is still running.
+            {untimed
+              ? 'Your pawn reached the final rank. Choose its new piece.'
+              : 'Your pawn reached the final rank. Your clock is still running.'}
           </p>
         </div>
         <div className="mt-5 grid grid-cols-4 gap-2">
@@ -807,7 +821,9 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
             Leave this game?
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
-            The current game will be abandoned. The clocks keep running until you choose.
+            {untimed
+              ? 'The current game will be abandoned. This cannot be undone.'
+              : 'The current game will be abandoned. The clocks keep running until you choose.'}
           </p>
         </div>
         <div className="mt-6 space-y-2">
@@ -856,8 +872,8 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-[var(--muted)]">{resultCopy.detail}</p>
 
             <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-xs text-[var(--muted)]">
-              <ClockIcon className="h-3.5 w-3.5" />
-              {config.timeControl.minutes} + {config.timeControl.incrementSeconds}
+              {untimed ? <InfinityIcon className="h-3.5 w-3.5" /> : <ClockIcon className="h-3.5 w-3.5" />}
+              {timeControlLabel(config.timeControl)}
               <span className="text-[var(--border-strong)]">•</span>
               {isSingle && level ? level.name : 'Local Multiplayer'}
             </div>

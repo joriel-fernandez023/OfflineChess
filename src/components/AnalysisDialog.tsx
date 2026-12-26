@@ -20,6 +20,7 @@ import {
 import { getStockfish, parseUciMove } from '../game/engine'
 import { getLevel } from '../game/levels'
 import type { MoveRecord } from '../game/rules'
+import { timeControlLabel } from '../game/timeControls'
 import type { Color, GameConfig, GameResult } from '../game/types'
 import { cx } from '../lib/cx'
 import { clickSound } from '../settings/sound'
@@ -233,7 +234,7 @@ export function AnalysisDialog({ config, history, result, onClose }: AnalysisDia
         ? getLevel(config.difficulty).name
         : 'Single Player'
       : 'Local Multiplayer'
-  const summaryLine = `${modeLabel} · ${config.timeControl.minutes} + ${config.timeControl.incrementSeconds} · ${game.plies.length} ${game.plies.length === 1 ? 'move' : 'moves'}`
+  const summaryLine = `${modeLabel} · ${timeControlLabel(config.timeControl)} · ${game.plies.length} ${game.plies.length === 1 ? 'move' : 'moves'}`
   const currentHeadline =
     currentEval && evals.length > 0 ? evaluationHeadline(currentEval) : 'Waiting for Stockfish…'
   const turnColor = new Chess(positionFenAt(game, moveIndex)).turn()

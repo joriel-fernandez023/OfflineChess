@@ -121,6 +121,14 @@ export function ClockIcon(props: IconProps) {
   )
 }
 
+export function InfinityIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 12c-1.8-2.9-4.9-4.6-7.1-2.6a3.7 3.7 0 0 0 0 5.2c2.2 2 5.3.3 7.1-2.6Zm0 0c1.8 2.9 4.9 4.6 7.1 2.6a3.7 3.7 0 0 0 0-5.2c-2.2-2-5.3-.3-7.1 2.6Z" />
+    </Svg>
+  )
+}
+
 export function VolumeIcon(props: IconProps) {
   return (
     <Svg {...props}>

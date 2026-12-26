@@ -201,7 +201,7 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
                 Local Multiplayer
               </h2>
               <p className="relative mt-2 max-w-sm text-sm leading-relaxed text-[var(--muted)]">
-                Two players, one board. Pass the device back and forth and let the clocks decide the pace.
+                Two players, one board. Pass the device back and forth and set a clock, or play with no timer.
               </p>
               <div className="relative mt-5 flex items-center" aria-hidden="true">
                 <PieceIcon color="w" type="k" className="h-11 w-11 -rotate-6 drop-shadow-[0_5px_6px_rgba(0,0,0,0.35)]" />
@@ -434,7 +434,9 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
                   Start game
                 </Button>
                 <p className="mt-2.5 text-center text-[11px] text-[var(--muted)]">
-                  Clocks start as soon as the board appears.
+                  {timeControl.untimed
+                    ? 'No timer — take as long as you like.'
+                    : 'Clocks start as soon as the board appears.'}
                 </p>
               </section>
             </div>
@@ -465,7 +467,7 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
               </span>
               <div>
                 <h2 className="font-display text-2xl font-semibold tracking-tight text-[var(--text)]">Match clock</h2>
-                <p className="text-xs text-[var(--muted)]">Choose a preset or tune every minute yourself.</p>
+                <p className="text-xs text-[var(--muted)]">Choose a preset, tune every minute, or play with no timer.</p>
               </div>
             </div>
 
