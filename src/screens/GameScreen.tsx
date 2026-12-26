@@ -1,0 +1,901 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Chess, type Move, type Square } from 'chess.js'
+import { applyMoveToClock, createClock, freezeClock, remainingFor, type ChessClock } from '../game/clock'
+import { engineMoveToCoordinates, boardOrientationFor, getStockfish, type PromotionPiece } from '../game/engine'
+import { computeThinkBudget, getLevel } from '../game/levels'
+import { getResultCopy } from '../game/resultCopy'
+import { buildSnapshot, initialSnapshot, type GameSnapshot } from '../game/rules'
+import { TIME_PRESETS, timeControlKey } from '../game/timeControls'
+import type { Color, GameConfig, GameResult } from '../game/types'
+import { cx } from '../lib/cx'
+import { capturedValue } from '../lib/pieces'
+import { clickSound, sound } from '../settings/sound'
+import { AnalysisDialog } from '../components/AnalysisDialog'
+import { Board, type BoardOrientation } from '../components/Board'
+import { Button } from '../components/Button'
+import { Dialog } from '../components/Dialog'
+import {
+  AlertIcon,
+  AnalysisIcon,
+  ArrowLeftIcon,
+  ClockIcon,
+  CpuIcon,
+  CrownIcon,
+  FlagIcon,
+  RotateIcon,
+} from '../components/Icons'
+import { PieceIcon } from '../components/PieceIcon'
+import { PlayerBar } from '../components/PlayerBar'
+
+const engine = getStockfish()
+
+const EMPTY_TARGETS: Map<Square, boolean> = new Map()
+
+interface GameScreenProps {
+  config: GameConfig
+  onRematch: () => void
+  onChangeSetup: () => void
+  onExitToMenu: () => void
+}
+
+interface PromotionRequest {
+  from: Square
+  to: Square
+}
+
+const PROMOTION_OPTIONS: Array<{ piece: PromotionPiece; label: string }> = [
+  { piece: 'q', label: 'Queen' },
+  { piece: 'r', label: 'Rook' },
+  { piece: 'b', label: 'Bishop' },
+  { piece: 'n', label: 'Knight' },
+]
+
+function colorName(color: Color): string {
+  return color === 'w' ? 'White' : 'Black'
+}
+
+function otherColor(color: Color): Color {
+  return color === 'w' ? 'b' : 'w'
+}
+
+function isCaptureMove(move: Move): boolean {
+  // chess.js flags en passant separately from ordinary captures.
+  return move.isCapture() || move.isEnPassant()
+}
+
+function playMoveCues(move: Move, next: GameSnapshot): void {
+  if (next.result?.reason === 'checkmate') {
+    sound.play('checkmate')
+    return
+  }
+
+  const isCastle = move.isKingsideCastle() || move.isQueensideCastle()
+  if (isCastle) sound.play('castle')
+  else if (isCaptureMove(move)) sound.play('capture')
+  else sound.play('move')
+
+  if (next.inCheck) {
+    sound.play('check', isCastle ? 260 : 150)
+  }
+}
+
+function presentTimeCategory(config: GameConfig): string {
+  const key = timeControlKey(config.timeControl)
+  return TIME_PRESETS.find((preset) => preset.id === key)?.category ?? 'Custom'
+}
+
+export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: GameScreenProps) {
+  const incrementMs = config.timeControl.incrementSeconds * 1000
+  const initialMs = config.timeControl.minutes * 60_000
+  const level = config.difficulty ? getLevel(config.difficulty) : null
+
+  const [chess] = useState(() => new Chess())
+
+  const [snapshot, setSnapshot] = useState<GameSnapshot>(() => initialSnapshot())
+  const snapshotRef = useRef(snapshot)
+  const [clock, setClock] = useState<ChessClock>(() => createClock(initialMs, Date.now()))
+  const clockRef = useRef(clock)
+
+  const commitSnapshot = useCallback((next: GameSnapshot) => {
+    snapshotRef.current = next
+    setSnapshot(next)
+  }, [])
+
+  const commitClock = useCallback((next: ChessClock) => {
+    clockRef.current = next
+    setClock(next)
+  }, [])
+
+  const [selected, setSelected] = useState<Square | null>(null)
+  const [legalTargets, setLegalTargets] = useState<Map<Square, boolean>>(() => new Map())
+  const [pendingPromotion, setPendingPromotion] = useState<PromotionRequest | null>(null)
+  const [thinking, setThinking] = useState(() => config.mode === 'single' && config.humanColor === 'b')
+  const [engineError, setEngineError] = useState<string | null>(null)
+  const [engineAttempt, setEngineAttempt] = useState(0)
+  const [resignDialog, setResignDialog] = useState(false)
+  const [leaveDialog, setLeaveDialog] = useState(false)
+  const [resultVisible, setResultVisible] = useState(false)
+  const [analysisOpen, setAnalysisOpen] = useState(false)
+
+  const isSingle = config.mode === 'single'
+  // Single Player: the human's chosen colour is always at the bottom.
+  // Local Multiplayer: the board auto-flips so the side to move is at the
+  // bottom. White starts at the bottom; after White's move Black is at the
+  // bottom, and after Black's reply White is at the bottom again.
+  const orientation: BoardOrientation = boardOrientationFor(isSingle ? config.humanColor : snapshot.turn)
+  const isHumanTurn = !isSingle || snapshot.turn === config.humanColor
+  const engineFailed = engineError !== null
+  const aiThinking =
+    isSingle &&
+    snapshot.status === 'playing' &&
+    !isHumanTurn &&
+    thinking &&
+    !engineFailed
+
+  const canInteract =
+    snapshot.status === 'playing' && isHumanTurn && pendingPromotion === null && !engineFailed && !resultVisible
+
+  const clearSelection = useCallback(() => {
+    setSelected(null)
+    setLegalTargets(new Map())
+  }, [])
+
+  const selectSquare = useCallback(
+    (square: Square) => {
+      const next = new Map<Square, boolean>()
+      for (const move of chess.moves({ square, verbose: true })) {
+        next.set(move.to, (next.get(move.to) ?? false) || isCaptureMove(move))
+      }
+      setSelected(square)
+      setLegalTargets(next)
+    },
+    [chess],
+  )
+
+  const endGame = useCallback(
+    (result: GameResult, forcedClock?: ChessClock) => {
+      const current = snapshotRef.current
+      if (current.status !== 'playing') return
+      const finalClock = forcedClock ?? freezeClock(clockRef.current, Date.now())
+      commitClock(finalClock)
+      commitSnapshot({ ...current, status: 'over', result })
+      clearSelection()
+      setPendingPromotion(null)
+      setThinking(false)
+      setResignDialog(false)
+      setLeaveDialog(false)
+    },
+    [clearSelection, commitClock, commitSnapshot],
+  )
+
+  const attemptMove = useCallback(
+    (from: string, to: string, promotion?: PromotionPiece): boolean => {
+      const current = snapshotRef.current
+      if (current.status !== 'playing') return false
+
+      const at = Date.now()
+      const movedClock = applyMoveToClock(clockRef.current, current.turn, at, incrementMs)
+
+      if (movedClock.flagged) {
+        endGame({ winner: otherColor(current.turn), reason: 'timeout' }, movedClock.clock)
+        return false
+      }
+
+      let move: Move
+      try {
+        move = chess.move(promotion ? { from, to, promotion } : { from, to })
+      } catch {
+        return false
+      }
+      if (!move) return false
+
+      const nextSnapshot = buildSnapshot(chess, move)
+      const nextClock = nextSnapshot.result ? freezeClock(movedClock.clock, at) : movedClock.clock
+
+      commitClock(nextClock)
+      commitSnapshot(nextSnapshot)
+      clearSelection()
+      setPendingPromotion(null)
+      if (nextSnapshot.status === 'over') {
+        setResignDialog(false)
+        setLeaveDialog(false)
+        setThinking(false)
+      } else {
+        setThinking(isSingle && nextSnapshot.turn !== config.humanColor)
+      }
+      playMoveCues(move, nextSnapshot)
+      return true
+    },
+    [chess, clearSelection, commitClock, commitSnapshot, config.humanColor, endGame, incrementMs, isSingle],
+  )
+
+  // Flag fall: check the active clock frequently. Remaining time is always derived
+  // from timestamps, so throttled timers in background tabs cannot add time.
+  useEffect(() => {
+    if (snapshot.status !== 'playing') return
+    const id = window.setInterval(() => {
+      const currentClock = clockRef.current
+      const active = currentClock.active
+      if (!active) return
+      const now = Date.now()
+      if (remainingFor(currentClock, active, now) > 0) return
+      const frozen = freezeClock(currentClock, now)
+      frozen[active] = 0
+      endGame({ winner: otherColor(active), reason: 'timeout' }, frozen)
+    }, 50)
+    return () => window.clearInterval(id)
+  }, [snapshot.status, endGame])
+
+  // Engine turn.
+  useEffect(() => {
+    if (!isSingle || !level || snapshot.status !== 'playing') return
+    if (config.humanColor && snapshot.turn === config.humanColor) return
+
+    let cancelled = false
+
+    const remaining = remainingFor(clockRef.current, snapshot.turn, Date.now())
+    const budgetMs = computeThinkBudget(level, remaining, incrementMs)
+
+    engine
+      .chooseMove({ fen: snapshot.fen, profile: level.profile, budgetMs })
+      .then((move) => {
+        if (cancelled) return
+        setThinking(false)
+        if (!move) {
+          if (snapshotRef.current.status === 'playing') {
+            setEngineError('The engine could not find a move. Try again.')
+          }
+          return
+        }
+        const coordinates = engineMoveToCoordinates(move)
+        const applied = attemptMove(coordinates.from, coordinates.to, coordinates.promotion)
+        if (!applied && snapshotRef.current.status === 'playing') {
+          setEngineError('The engine returned an unexpected move. Try again.')
+        }
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setThinking(false)
+        setEngineError(error instanceof Error ? error.message : 'The chess engine is unavailable.')
+      })
+
+    return () => {
+      cancelled = true
+      engine.cancel()
+    }
+  }, [
+    attemptMove,
+    config.humanColor,
+    engineAttempt,
+    incrementMs,
+    isSingle,
+    level,
+    snapshot.fen,
+    snapshot.status,
+    snapshot.turn,
+  ])
+
+  // Reveal the result dialog after a short pause so the final position can be seen.
+  useEffect(() => {
+    if (!snapshot.result || snapshot.status !== 'over') return
+    const delay = snapshot.result.reason === 'checkmate' ? 950 : 500
+    const id = window.setTimeout(() => setResultVisible(true), delay)
+    return () => window.clearTimeout(id)
+  }, [snapshot.result, snapshot.status])
+
+  // Escape closes the promotion picker or a confirm dialog.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (pendingPromotion) {
+        setPendingPromotion(null)
+        clearSelection()
+      } else if (resignDialog) {
+        setResignDialog(false)
+      } else if (leaveDialog) {
+        setLeaveDialog(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [clearSelection, leaveDialog, pendingPromotion, resignDialog])
+
+  const requestMove = (from: Square, to: Square) => {
+    const options = chess.moves({ square: from, verbose: true }).filter((move) => move.to === to)
+    if (options.length === 0) return
+    if (options.some((move) => move.isPromotion())) {
+      selectSquare(from)
+      setPendingPromotion({ from, to })
+      return
+    }
+    attemptMove(from, to)
+  }
+
+  const handleSquareClick = (square: Square) => {
+    if (!canInteract) return
+    const piece = chess.get(square)
+
+    if (selected) {
+      if (square === selected) {
+        clearSelection()
+        return
+      }
+      if (legalTargets.has(square)) {
+        requestMove(selected, square)
+        return
+      }
+      if (piece && piece.color === snapshot.turn) {
+        selectSquare(square)
+        return
+      }
+      clearSelection()
+      return
+    }
+
+    if (piece && piece.color === snapshot.turn) selectSquare(square)
+  }
+
+  const handleDragStart = (square: Square) => {
+    if (!canInteract) return
+    const piece = chess.get(square)
+    if (piece && piece.color === snapshot.turn) selectSquare(square)
+  }
+
+  const handleDropOnSquare = (from: Square, to: Square) => {
+    if (!canInteract) return
+    if (from === to) {
+      clearSelection()
+      return
+    }
+    requestMove(from, to)
+  }
+
+  const handlePromotion = (piece: PromotionPiece) => {
+    if (!pendingPromotion) return
+    const { from, to } = pendingPromotion
+    setPendingPromotion(null)
+    const applied = attemptMove(from, to, piece)
+    if (!applied) clearSelection()
+  }
+
+  const handleResign = (color: Color) => {
+    endGame({ winner: otherColor(color), reason: 'resignation' })
+  }
+
+  const handleLeave = () => {
+    if (snapshot.status === 'playing') {
+      setLeaveDialog(true)
+    } else {
+      onExitToMenu()
+    }
+  }
+
+  const handleRetryEngine = () => {
+    setEngineError(null)
+    setThinking(true)
+    engine
+      .preload()
+      .then(() => {
+        setEngineAttempt((value) => value + 1)
+      })
+      .catch((error: unknown) => {
+        setThinking(false)
+        setEngineError(error instanceof Error ? error.message : 'The chess engine could not be started.')
+      })
+  }
+
+  const movePairs = useMemo(() => {
+    const pairs: Array<{ number: number; white?: string; black?: string }> = []
+    for (let index = 0; index < snapshot.history.length; index += 2) {
+      pairs.push({
+        number: index / 2 + 1,
+        white: snapshot.history[index]?.san,
+        black: snapshot.history[index + 1]?.san,
+      })
+    }
+    return pairs
+  }, [snapshot.history])
+
+  const movesListRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const list = movesListRef.current
+    if (list) list.scrollTop = list.scrollHeight
+  }, [snapshot.ply])
+
+  const result = snapshot.result
+  const resultCopy = result ? getResultCopy(result, config) : null
+
+  const playerFor = (color: Color) => {
+    let name: string
+    let subtitle: string
+    let avatar: 'user' | 'cpu' | 'king'
+    const isEngine = isSingle && color !== config.humanColor
+    let isThinkingForColor = false
+
+    if (isSingle) {
+      if (isEngine) {
+        name = 'Stockfish'
+        subtitle = level?.name ?? 'Engine'
+        avatar = 'cpu'
+        isThinkingForColor = aiThinking
+      } else {
+        name = 'You'
+        subtitle = `Playing ${colorName(color)}`
+        avatar = 'user'
+      }
+    } else {
+      name = colorName(color)
+      subtitle = 'Local player'
+      avatar = 'king'
+    }
+
+    const opponentCaptured = snapshot.capturedBy[otherColor(color)]
+    const advantage = capturedValue(snapshot.capturedBy[color]) - capturedValue(opponentCaptured)
+
+    return {
+      name,
+      subtitle,
+      avatar,
+      isEngine,
+      thinking: isThinkingForColor,
+      active: clock.active === color,
+      clock,
+      captured: snapshot.capturedBy[color],
+      materialAdvantage: advantage,
+    }
+  }
+
+  const topColor: Color = orientation === 'white' ? 'b' : 'w'
+  const bottomColor: Color = otherColor(topColor)
+  const topPlayer = playerFor(topColor)
+  const bottomPlayer = playerFor(bottomColor)
+  const timeCategory = presentTimeCategory(config)
+  const clockStartedCaption =
+    snapshot.status === 'playing'
+      ? snapshot.turn === 'w'
+        ? 'White to move'
+        : 'Black to move'
+      : 'Game over'
+
+  const statusTone =
+    snapshot.status === 'over'
+      ? 'neutral'
+      : engineFailed
+        ? 'danger'
+        : aiThinking
+          ? 'accent'
+          : snapshot.inCheck
+            ? 'danger'
+            : isHumanTurn
+              ? 'accent'
+              : 'neutral'
+
+  return (
+    <div className="app-shell flex min-h-dvh flex-col">
+      <header className="mx-auto grid w-full max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3 sm:px-6 sm:py-4">
+        <div className="justify-self-start">
+          <Button variant="ghost" size="sm" onClick={handleLeave} aria-label="Leave the game and return to the menu">
+            <ArrowLeftIcon className="h-4 w-4" />
+            <span className="hidden xs:inline sm:inline">Menu</span>
+          </Button>
+        </div>
+        <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.24em] text-[var(--muted)] sm:text-[11px]">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+            <PieceIcon color="w" type="n" className="h-5.5 w-5.5" />
+          </span>
+          <span className="hidden sm:inline">Offline Chess</span>
+        </div>
+        <div className="flex items-center justify-end gap-2 text-[11px] font-semibold text-[var(--muted)]">
+          <span className="hidden items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 sm:inline-flex">
+            <ClockIcon className="h-3.5 w-3.5" />
+            {config.timeControl.minutes} + {config.timeControl.incrementSeconds}
+          </span>
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center gap-5 px-3.5 pb-8 sm:px-6 lg:flex-row lg:items-start lg:justify-center lg:gap-8">
+        <section className="flex w-full max-w-[640px] flex-col gap-2.5 lg:w-[min(66vh,640px)] lg:max-w-none lg:shrink-0">
+          <PlayerBar side={topColor} {...topPlayer} />
+          <div className="rounded-[22px] border border-[var(--border-strong)] bg-[var(--board-frame)] p-2 shadow-[0_34px_80px_-34px_rgba(0,0,0,0.85)] sm:p-2.5">
+            <Board
+              board={snapshot.board}
+              orientation={orientation}
+              interactive={canInteract}
+              movableColor={canInteract ? snapshot.turn : null}
+              selectedSquare={selected}
+              targets={canInteract ? legalTargets : EMPTY_TARGETS}
+              lastMove={snapshot.lastMove}
+              checkSquare={snapshot.checkSquare}
+              onSquareClick={handleSquareClick}
+              onDragStart={handleDragStart}
+              onDropOnSquare={handleDropOnSquare}
+            />
+          </div>
+          <PlayerBar side={bottomColor} {...bottomPlayer} />
+        </section>
+
+        <aside className="flex w-full max-w-[640px] flex-col gap-3 lg:w-[330px] lg:max-w-none lg:shrink-0">
+          <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 shadow-[0_24px_60px_-40px_rgba(0,0,0,0.9)] backdrop-blur-sm sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Match</span>
+              <span className="rounded-full border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent-soft)] px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--accent)]">
+                {isSingle ? 'Single Player' : 'Local Multiplayer'}
+              </span>
+            </div>
+
+            <div
+              className={cx(
+                'mt-4 flex items-center gap-3 rounded-2xl border px-3.5 py-3',
+                statusTone === 'danger' &&
+                  'border-[color-mix(in_srgb,var(--danger)_38%,transparent)] bg-[color-mix(in_srgb,var(--danger)_10%,var(--surface))]',
+                statusTone === 'accent' &&
+                  'border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent-soft)]',
+                statusTone === 'neutral' && 'border-[var(--border)] bg-[var(--surface-2)]',
+              )}
+              role="status"
+              aria-live="polite"
+            >
+              <span
+                className={cx(
+                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border',
+                  statusTone === 'danger'
+                    ? 'border-[color-mix(in_srgb,var(--danger)_35%,transparent)] text-[var(--danger)]'
+                    : statusTone === 'accent'
+                      ? 'border-[color-mix(in_srgb,var(--accent)_30%,transparent)] text-[var(--accent)]'
+                      : 'border-[var(--border)] text-[var(--muted)]',
+                )}
+              >
+                {engineFailed ? (
+                  <AlertIcon className="h-4 w-4" />
+                ) : aiThinking ? (
+                  <CpuIcon className="h-4 w-4 animate-pulse" />
+                ) : snapshot.status === 'over' ? (
+                  <FlagIcon className="h-4 w-4" />
+                ) : snapshot.inCheck ? (
+                  <AlertIcon className="h-4 w-4" />
+                ) : (
+                  <ClockIcon className="h-4 w-4" />
+                )}
+              </span>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold leading-tight text-[var(--text)]">
+                  {engineFailed
+                    ? 'Engine unavailable'
+                    : snapshot.status === 'over' && resultCopy
+                      ? `${resultCopy.kicker} — ${resultCopy.title}`
+                      : engineFailed
+                        ? 'Engine unavailable'
+                        : pendingPromotion
+                          ? 'Choose a promotion piece'
+                          : snapshot.status === 'playing'
+                            ? aiThinking
+                              ? 'Stockfish is thinking…'
+                              : isSingle
+                                ? snapshot.inCheck
+                                  ? 'Your king is in check'
+                                  : isHumanTurn
+                                    ? 'Your move'
+                                    : clockStartedCaption
+                                : snapshot.inCheck
+                                  ? `${colorName(snapshot.turn)} is in check`
+                                  : `${colorName(snapshot.turn)} to move`
+                            : 'Game over'}
+                </div>
+                <div className="mt-0.5 truncate text-xs text-[var(--muted)]">
+                  {snapshot.status === 'over'
+                    ? 'The clocks are stopped.'
+                    : isSingle
+                      ? `${level?.name ?? 'Stockfish'} · ${level?.strength ?? 'Engine'}`
+                      : 'Both players share this screen.'}
+                </div>
+              </div>
+            </div>
+
+            {engineFailed && (
+              <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] p-3">
+                <p className="text-xs leading-relaxed text-[var(--muted)]">
+                  {engineError} Your clock is still running while it is Stockfish&apos;s turn.
+                </p>
+                <Button variant="secondary" size="sm" onClick={handleRetryEngine} className="shrink-0">
+                  <RotateIcon className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+              </div>
+            )}
+
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)]/50 px-3.5 py-3">
+                <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--muted)]">Time</div>
+                <div className="mt-1 font-mono text-lg font-semibold leading-none text-[var(--text)]">
+                  {config.timeControl.minutes} + {config.timeControl.incrementSeconds}
+                </div>
+                <div className="mt-1.5 text-[11px] text-[var(--muted)]">
+                  {timeCategory} · min + sec
+                </div>
+              </div>
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)]/50 px-3.5 py-3">
+                <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--muted)]">
+                  {isSingle ? 'Opponent' : 'Players'}
+                </div>
+                <div className="mt-1 truncate text-sm font-semibold leading-5 text-[var(--text)]">
+                  {isSingle && level ? level.name : 'White vs Black'}
+                </div>
+                <div className="mt-1.5 text-[11px] text-[var(--muted)]">
+                  {isSingle ? `You play ${colorName(config.humanColor)}` : 'Pass and play'}
+                </div>
+              </div>
+            </div>
+
+            <Button
+              variant="danger"
+              size="md"
+              fullWidth
+              className="mt-4"
+              disabled={snapshot.status !== 'playing'}
+              onClick={() => setResignDialog(true)}
+            >
+              <FlagIcon className="h-4 w-4" />
+              Resign
+            </Button>
+          </section>
+
+          <section className="flex min-h-0 flex-col rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_78%,transparent)] p-4 backdrop-blur-sm sm:p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Moves</span>
+              <span className="font-mono text-[11px] text-[var(--muted)]">
+                {snapshot.ply === 0 ? 'Start position' : `${movePairs.length} ${movePairs.length === 1 ? 'move' : 'moves'}`}
+              </span>
+            </div>
+
+            <div
+              ref={movesListRef}
+              className="chess-scroll mt-3 max-h-40 overflow-y-auto pr-1 lg:max-h-[30vh]"
+              aria-label="Move history"
+            >
+              {movePairs.length === 0 ? (
+                <div className="flex min-h-20 flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border)] px-4 text-center">
+                  <p className="text-sm text-[var(--muted)]">The board is set.</p>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]/70">
+                    {isSingle ? 'White opens the game.' : 'White moves first.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-0.5 font-mono text-[13px]">
+                  {movePairs.map((pair, index) => {
+                    const isLastPair = index === movePairs.length - 1
+                    return (
+                      <div
+                        key={pair.number}
+                        className={cx(
+                          'grid grid-cols-[2.1rem_1fr_1fr] items-center gap-1 rounded-lg px-2 py-1.5',
+                          isLastPair ? 'bg-[var(--surface-2)] text-[var(--text)]' : 'text-[var(--muted)]',
+                        )}
+                      >
+                        <span className="text-[var(--muted)]">{pair.number}.</span>
+                        <span className={cx('font-semibold', !pair.black && isLastPair && 'text-[var(--accent)]')}>
+                          {pair.white ?? '…'}
+                        </span>
+                        <span className={cx('font-semibold', pair.black && isLastPair && 'text-[var(--accent)]')}>
+                          {pair.black ?? ''}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        </aside>
+      </main>
+
+      <Dialog
+        open={pendingPromotion !== null}
+        onClose={() => {
+          setPendingPromotion(null)
+          clearSelection()
+        }}
+        labelledBy="promotion-title"
+        widthClass="max-w-sm"
+      >
+        <div className="text-center">
+          <span className="text-[10px] font-bold uppercase tracking-[0.24em] text-[var(--accent)]">Promotion</span>
+          <h2 id="promotion-title" className="mt-2 font-display text-2xl font-semibold text-[var(--text)]">
+            Choose your piece
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
+            Your pawn reached the final rank. Your clock is still running.
+          </p>
+        </div>
+        <div className="mt-5 grid grid-cols-4 gap-2">
+          {PROMOTION_OPTIONS.map(({ piece, label }, index) => (
+            <button
+              key={piece}
+              type="button"
+              data-autofocus={index === 0 ? 'true' : undefined}
+              onClick={() => {
+                clickSound()
+                handlePromotion(piece)
+              }}
+              className="group flex cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] px-2 pb-3 pt-2 text-center transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <PieceIcon
+                color={snapshot.turn}
+                type={piece}
+                className="h-14 w-14 transition-transform duration-150 group-hover:scale-105"
+              />
+              <span className="text-[11px] font-semibold text-[var(--text)]">{label}</span>
+            </button>
+          ))}
+        </div>
+        <Button
+          variant="ghost"
+          size="md"
+          fullWidth
+          className="mt-3"
+          onClick={() => {
+            setPendingPromotion(null)
+            clearSelection()
+          }}
+        >
+          Cancel move
+        </Button>
+      </Dialog>
+
+      <Dialog
+        open={resignDialog}
+        onClose={() => setResignDialog(false)}
+        labelledBy="resign-title"
+        widthClass="max-w-sm"
+      >
+        <div className="text-center">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--danger)]">
+            <FlagIcon className="h-5 w-5" />
+          </span>
+          <h2 id="resign-title" className="mt-4 font-display text-2xl font-semibold text-[var(--text)]">
+            {isSingle ? 'Resign this game?' : 'Who resigns?'}
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
+            {isSingle
+              ? 'Stockfish will be awarded the win. This cannot be undone.'
+              : 'Choose the player who is conceding the game.'}
+          </p>
+        </div>
+
+        {isSingle ? (
+          <div className="mt-6 space-y-2">
+            <Button
+              variant="danger"
+              size="lg"
+              fullWidth
+              data-autofocus="true"
+              onClick={() => handleResign(config.humanColor)}
+            >
+              Resign game
+            </Button>
+            <Button variant="secondary" size="lg" fullWidth onClick={() => setResignDialog(false)}>
+              Keep playing
+            </Button>
+          </div>
+        ) : (
+          <div className="mt-6 space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="danger" size="lg" data-autofocus="true" onClick={() => handleResign('w')}>
+                White
+              </Button>
+              <Button variant="danger" size="lg" onClick={() => handleResign('b')}>
+                Black
+              </Button>
+            </div>
+            <Button variant="secondary" size="lg" fullWidth onClick={() => setResignDialog(false)}>
+              Keep playing
+            </Button>
+          </div>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={leaveDialog}
+        onClose={() => setLeaveDialog(false)}
+        labelledBy="leave-title"
+        widthClass="max-w-sm"
+      >
+        <div className="text-center">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)]">
+            <ArrowLeftIcon className="h-5 w-5" />
+          </span>
+          <h2 id="leave-title" className="mt-4 font-display text-2xl font-semibold text-[var(--text)]">
+            Leave this game?
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
+            The current game will be abandoned. The clocks keep running until you choose.
+          </p>
+        </div>
+        <div className="mt-6 space-y-2">
+          <Button variant="secondary" size="lg" fullWidth data-autofocus="true" onClick={() => setLeaveDialog(false)}>
+            Keep playing
+          </Button>
+          <Button
+            variant="danger"
+            size="lg"
+            fullWidth
+            onClick={() => {
+              setLeaveDialog(false)
+              onExitToMenu()
+            }}
+          >
+            Leave game
+          </Button>
+        </div>
+      </Dialog>
+
+      <Dialog open={resultVisible && result !== null && !analysisOpen} locked labelledBy="result-title">
+        {result && resultCopy && (
+          <div className="text-center">
+            <div className="relative mx-auto flex h-24 w-24 items-center justify-center rounded-[28px] border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent-soft)]">
+              {result.winner ? (
+                <PieceIcon color={result.winner} type="k" className="h-16 w-16 drop-shadow-[0_6px_10px_rgba(0,0,0,0.35)]" />
+              ) : (
+                <div className="flex items-center">
+                  <PieceIcon color="w" type="k" className="h-13 w-13 -rotate-6 drop-shadow-[0_6px_10px_rgba(0,0,0,0.35)]" />
+                  <PieceIcon color="b" type="k" className="-ml-2 h-13 w-13 rotate-6 drop-shadow-[0_6px_10px_rgba(0,0,0,0.35)]" />
+                </div>
+              )}
+              {result.winner && (
+                <span className="absolute -right-2 -top-2 flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--accent)] shadow-lg">
+                  <CrownIcon className="h-4 w-4" />
+                </span>
+              )}
+            </div>
+
+            <div className="mt-5 text-[10px] font-bold uppercase tracking-[0.26em] text-[var(--accent)]">
+              {resultCopy.kicker}
+            </div>
+            <h2 id="result-title" className="mt-2 font-display text-4xl font-semibold tracking-tight text-[var(--text)]">
+              {resultCopy.title}
+            </h2>
+            <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-[var(--muted)]">{resultCopy.detail}</p>
+
+            <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-xs text-[var(--muted)]">
+              <ClockIcon className="h-3.5 w-3.5" />
+              {config.timeControl.minutes} + {config.timeControl.incrementSeconds}
+              <span className="text-[var(--border-strong)]">•</span>
+              {isSingle && level ? level.name : 'Local Multiplayer'}
+            </div>
+
+            <div className="mt-6 space-y-2">
+              <Button
+                variant="primary"
+                size="lg"
+                fullWidth
+                data-autofocus="true"
+                onClick={() => setAnalysisOpen(true)}
+              >
+                <AnalysisIcon className="h-4.5 w-4.5" />
+                Analyze game
+              </Button>
+              <Button variant="secondary" size="lg" fullWidth onClick={onRematch}>
+                <RotateIcon className="h-4.5 w-4.5" />
+                Rematch
+              </Button>
+              <Button variant="secondary" size="lg" fullWidth onClick={onChangeSetup}>
+                Change setup
+              </Button>
+              <Button variant="ghost" size="md" fullWidth onClick={onExitToMenu}>
+                Main menu
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
+
+      {analysisOpen && (
+        <AnalysisDialog
+          config={config}
+          history={snapshot.history}
+          result={result}
+          onClose={() => setAnalysisOpen(false)}
+        />
+      )}
+    </div>
+  )
+}
