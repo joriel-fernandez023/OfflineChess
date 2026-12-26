@@ -451,10 +451,6 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
             <h1 className="mt-2.5 font-display text-4xl font-semibold leading-tight tracking-tight text-[var(--text)] sm:text-[42px]">
               One board. Two players.
             </h1>
-            <p className="mx-auto mt-2.5 max-w-lg text-sm leading-relaxed text-[var(--muted)] sm:text-[15px]">
-              Set the clock and start playing. White moves first with White at the bottom; after every move the board
-              flips so the side to move is at the bottom.
-            </p>
           </div>
 
           <div className="relative mt-7 overflow-hidden rounded-[28px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_90%,transparent)] p-5 shadow-[0_30px_80px_-50px_rgba(0,0,0,0.95)] sm:p-6">

@@ -69,8 +69,8 @@ function ToggleSwitch({
       >
         <span
           className={cx(
-            'absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.35)] transition-transform duration-200',
-            checked ? 'translate-x-[1.4rem]' : 'translate-x-0.5',
+            'absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.35)] transition-transform duration-200',
+            checked ? 'translate-x-[1.25rem]' : 'translate-x-0',
           )}
         />
       </span>
@@ -208,18 +208,9 @@ export function SettingsScreen({ settings, onChange, onBack }: SettingsScreenPro
       </header>
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 pb-14 pt-3 sm:px-6 sm:pt-5">
-        <div className="max-w-2xl">
-          <span className="inline-flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.26em] text-[var(--accent)]">
-            <span className="h-px w-6 bg-[var(--accent)]" />
-            Make it yours
-          </span>
-          <h1 className="mt-3 font-display text-4xl font-semibold leading-tight tracking-tight text-[var(--text)] sm:text-5xl">
-            Settings
-          </h1>
-          <p className="mt-3 text-sm leading-relaxed text-[var(--muted)] sm:text-[15px]">
-            Just the essentials: how the game sounds, how it looks, and how it fills your screen.
-          </p>
-        </div>
+        <h1 className="font-display text-4xl font-semibold leading-tight tracking-tight text-[var(--text)] sm:text-5xl">
+          Settings
+        </h1>
 
         <div className="mt-8 space-y-4">
           <section className="rounded-[28px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-5 shadow-[0_28px_70px_-50px_rgba(0,0,0,0.9)] sm:p-6">
@@ -234,9 +225,6 @@ export function SettingsScreen({ settings, onChange, onBack }: SettingsScreenPro
                 </span>
                 <div>
                   <h2 className="font-display text-2xl font-semibold tracking-tight text-[var(--text)]">Sound Effects</h2>
-                  <p className="mt-1 max-w-md text-sm leading-relaxed text-[var(--muted)]">
-                    Tactile audio for button clicks, piece moves, captures, checks, castling and checkmate.
-                  </p>
                 </div>
               </div>
 

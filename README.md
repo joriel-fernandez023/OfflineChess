@@ -6,7 +6,8 @@ internet connection needed after the app has been loaded once.
 
 Opening the site in a normal browser tab shows a minimal website page with a general description of the app and an
 **Install app** button. Once installed, launching Offline Chess opens the app itself: a main menu with **Play**,
-**Settings** and **Exit**.
+**Settings** and **Exit**. When a new build is published, an **Update available** button appears on the main menu and
+on the website page only while that new version is waiting; clicking it reloads into the update.
 
 Built with React 19, TypeScript, Vite, Tailwind CSS 4, `chess.js`, a local Stockfish 19 WebAssembly engine, and
 `vite-plugin-pwa`.
@@ -30,10 +31,13 @@ Built with React 19, TypeScript, Vite, Tailwind CSS 4, `chess.js`, a local Stock
 - **Six color themes** — Emerald Club, Ocean Blue, Royal Violet, Rosewood, Amber Hall and Graphite. Sound and theme
   choices are saved in `localStorage`.
 - **Installable PWA** — the app shell, icons and the Stockfish engine files are precached by a service worker, so the
-  installed app starts and plays without a network connection. In a browser tab, the website shows only the app
+  installed app starts and plays without a network connection. In a browser tab, the website shows the app
   description and its **Install app** button; the Play / Settings / Exit menu belongs to the installed app.
-- **Small, focused UI** — the installed app's main menu has only Play, Settings and Exit; Settings has only Sound
-  Effects, Theme Color and Fullscreen; Local Multiplayer setup has only the time control.
+- **Manual updates** — updates never apply on their own and never interrupt a game. When a new version is waiting, an
+  **Update available** button appears at the top of the installed app's main menu and below **Install app** on the
+  website page; clicking it activates the update and reloads.
+- **Small, focused UI** — the installed app's main menu has only Play, Settings and Exit in its normal state; Settings
+  has only Sound Effects, Theme Color and Fullscreen; Local Multiplayer setup has only the time control.
 - **Fullscreen toggle** — Settings includes an On/Off button that enters or leaves browser fullscreen, so the game can
   use the whole display without browser bars.
 
@@ -179,8 +183,15 @@ install, then it works offline. The manifest uses `/` as the start URL and scope
 
 ### Updates
 
-The service worker is registered in prompt mode. When a new build is published, the updated worker waits until you
-return to the main menu, then activates and reloads; it never interrupts an active game.
+The service worker is registered in prompt mode, so a new build is downloaded in the background and then waits. The
+app checks for a waiting update when it regains focus or becomes visible again, and every 60 seconds while online.
+While a new version is waiting, an **Update available** button appears in the installed app's main menu and on the
+website page. Nothing reloads until you click it (or refresh/relaunch the page), so an update can never interrupt a
+game or discard setup choices. Clicking **Update available** activates the new worker, reloads into the new version
+and preserves your saved sound/theme settings. After updating, the button disappears until another build is deployed.
+
+On a local preview this means: make a change, run `pnpm run build` again (or restart the preview server), reopen or
+focus the installed app and click **Update available** when it appears.
 
 ### Exit button
 
@@ -218,14 +229,15 @@ server when the Play setup screen opens, so Single Player works there too.
 
 The check verifies:
 
-- the plain-browser website page shows only the Offline Chess description and its single **Install app** button (no
-  app navigation), reveals manual install instructions when no browser prompt exists, uses the native install prompt
-  when one is offered, and fits a desktop and a 390 × 844 mobile viewport without horizontal overflow;
-- the installed/standalone app's main menu contains exactly Play, Settings and Exit and no install/GitHub/online
-  buttons or links;
-- Settings sections (Sound Effects, Theme Color, Fullscreen), six themes (applied, persisted, updating
-  `meta[name="theme-color"]`), fullscreen On/Off round-trip, the sound switch, volume slider persistence, and that the
-  Web Audio context actually starts and produces click sounds;
+- the plain-browser website page starts with only the Offline Chess description and its single **Install app** button
+  (no app navigation), reveals manual install instructions when no browser prompt exists, uses the native install
+  prompt when one is offered, and fits a desktop and a 390 × 844 mobile viewport without horizontal overflow;
+- the installed/standalone app's main menu contains exactly Play, Settings and Exit (no `Ready offline` badge, no
+  install/GitHub/online buttons or links) and its hero cards sit below the board card without overlapping or clipping;
+- Settings sections (Sound Effects, Theme Color, Fullscreen) with the removed copy absent, six themes (applied,
+  persisted, updating `meta[name="theme-color"]`), On/Off switch knobs that stay inside their tracks in both states,
+  fullscreen On/Off round-trip, the sound switch, volume slider persistence, and that the Web Audio context actually
+  starts and produces click sounds;
 - all eleven opponent names in order, interactive selection and engine readiness, side selection, presets, custom time
   inputs and a full single-player game with an engine reply, running clock, resign, locked result and rematch;
 - a single-player game as Black with a flipped board (chosen colour at the bottom) and an engine opening move;
@@ -236,6 +248,9 @@ The check verifies:
   move);
 - manifest fields, icon files and dimensions, service-worker control, precache contents (including the engine JS/WASM),
   and an offline reload where a full Beginner game is played with the engine replying while the browser is offline;
+- the manual update flow: no update button before a change is waiting; a temporarily modified `dist/sw.js` (restored
+  afterwards) produces a real waiting worker, the update button appears only then on both the website page and the
+  installed app main menu, and clicking it reloads into the updated version and removes the button;
 - the Exit fallback toast;
 - board geometry on desktop and mobile: the board is square and all 64 tiles have identical width and height;
 - a 390 × 844 mobile pass (menu, mode chooser, setup, board, settings) with no horizontal overflow, including
@@ -259,7 +274,7 @@ src/
   screens/               MainMenu, PlaySetup, SettingsScreen, GameScreen, WebsiteLanding
   settings/              settings persistence, themes, Web Audio sound engine
   App.tsx, main.tsx, pwa.ts, index.css
-tests/                   Vitest unit tests for analysis, clock, time controls, levels, rules, result copy, engine helpers, settings
+tests/                   Vitest unit tests for analysis, clock, time controls, levels, rules, result copy, engine helpers, settings, PWA updates
 ```
 
 ### How it works
@@ -273,18 +288,24 @@ tests/                   Vitest unit tests for analysis, clock, time controls, l
   master gain node and a piecewise cue map. Button clicks are played by the shared `Button` component and sound-aware
   raw controls; board moves trigger exactly one cue (checkmate overrides, check overlaps a delayed chime).
 - **PWA and install flow**: `vite-plugin-pwa` generates the manifest and Workbox service worker.
-  `maximumFileSizeToCacheInBytes` is raised to cache the ~1.8 MB WASM binary. `src/pwa.ts` handles the waiting-update
-  flow, captures `beforeinstallprompt` for the website's Install button, and detects standalone display mode. A plain
-  browser tab renders the minimal `WebsiteLanding` page; only a standalone launch (installed PWA or an iOS home-screen
-  app) renders the Play / Settings / Exit application. The same service worker precaches everything for offline use.
+  `maximumFileSizeToCacheInBytes` is raised to cache the ~1.8 MB WASM binary. `src/pwa.ts` captures
+  `beforeinstallprompt` for the website's Install button and detects standalone display mode. A plain browser tab
+  renders the minimal `WebsiteLanding` page; only a standalone launch (installed PWA or an iOS home-screen app)
+  renders the Play / Settings / Exit application. The same service worker precaches everything for offline use.
+- **Manual update flow**: `src/pwa.ts` stores the waiting-worker state from Workbox, polls the registration on focus,
+  visibility changes and every 60 seconds, and exposes an explicit `applyWaitingUpdate()` action. `App.tsx` subscribes
+  once and passes `UpdateState` down to `MainMenu` and `WebsiteLanding`, which render the **Update available** button
+  only while a new version is waiting. Activating it sends skip-waiting to the new worker and reloads into it; there is
+  no automatic reload path.
 - **Fullscreen**: the Settings switch calls the browser Fullscreen API on the document root and listens to
   `fullscreenchange`, so it stays in sync with `Esc` and native browser controls.
 
 ## Limitations and notes
 
 - Offline installation requires a secure context: `localhost` or HTTPS.
-- The website page intentionally offers only the app description and Install app; in browsers without an install
-  prompt it shows manual installation steps instead.
+- The website page intentionally offers only the app description and Install app in its normal state; an
+  **Update available** button joins it only while a new version is waiting. In browsers without an install prompt it
+  shows manual installation steps instead.
 - Fullscreen depends on browser support and permissions; it can be unavailable in some embedded windows or browsers.
 - A game in progress lives in memory only; refreshing or closing the page discards it. Settings persist, games do not.
 - Clocks use wall-clock time (`Date.now()`), so putting a device to sleep during a timed game will cost the player

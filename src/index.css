@@ -326,24 +326,6 @@ img {
   animation: spin 0.8s linear infinite;
 }
 
-@keyframes floatA {
-  0%,
-  100% {
-    transform: translateY(0) rotate(0deg);
-  }
-  50% {
-    transform: translateY(-9px) rotate(-1.2deg);
-  }
-}
-
-.menu-float-a {
-  animation: floatA 6.5s ease-in-out infinite;
-}
-
-.menu-float-b {
-  animation: floatA 7.8s ease-in-out -2.4s infinite;
-}
-
 @keyframes backdropIn {
   from {
     opacity: 0;
@@ -388,8 +370,6 @@ img {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .menu-float-a,
-  .menu-float-b,
   .dialog-backdrop,
   .dialog-panel,
   .exit-toast {

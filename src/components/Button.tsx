@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import { clickSound } from '../settings/sound'
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'surface'
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'surface' | 'accent'
 type Size = 'sm' | 'md' | 'lg' | 'xl'
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -20,6 +20,8 @@ const VARIANT_CLASSES: Record<Variant, string> = {
   surface:
     'border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)]',
   ghost: 'border border-transparent text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]',
+  accent:
+    'border border-[color-mix(in_srgb,var(--accent)_48%,transparent)] bg-[var(--accent-soft)] text-[var(--text)] hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_20%,var(--surface))]',
   danger:
     'border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_20%,transparent)]',
 }

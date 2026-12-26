@@ -4,17 +4,23 @@ import {
   promptInstall,
   subscribeToInstall,
   type InstallState,
+  type UpdateState,
 } from '../pwa'
 import { Button } from '../components/Button'
-import { CheckIcon, DownloadIcon } from '../components/Icons'
+import { CheckIcon, DownloadIcon, RefreshIcon } from '../components/Icons'
 import { PieceIcon } from '../components/PieceIcon'
+
+interface WebsiteLandingProps {
+  updateState: UpdateState
+  onUpdate: () => void
+}
 
 /**
  * Minimal website page shown when Offline Chess is opened in a normal browser
- * tab. It contains only the app's description and the install button; the
- * Play / Settings / Exit menu appears once the installed app is launched.
+ * tab. It contains only the app's description and the install button, plus an
+ * update button while a new version is waiting to be activated.
  */
-export function WebsiteLanding() {
+export function WebsiteLanding({ updateState, onUpdate }: WebsiteLandingProps) {
   const [installState, setInstallState] = useState<InstallState>(() => getInstallState())
   const [busy, setBusy] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
@@ -85,7 +91,7 @@ export function WebsiteLanding() {
           no server, no ads, and no internet connection needed after installation.
         </p>
 
-        <div className="mt-8 w-full max-w-[19rem]">
+        <div className="mt-8 flex w-full max-w-[19rem] flex-col gap-3">
           <Button
             variant="primary"
             size="xl"
@@ -100,6 +106,24 @@ export function WebsiteLanding() {
             )}
             <span>{buttonLabel}</span>
           </Button>
+          {updateState.available && (
+            <Button
+              variant="accent"
+              size="lg"
+              fullWidth
+              disabled={updateState.applying}
+              onClick={onUpdate}
+            >
+              <RefreshIcon
+                className={
+                  updateState.applying
+                    ? 'h-5 w-5 animate-spin text-[var(--accent)] motion-reduce:animate-none'
+                    : 'h-5 w-5 text-[var(--accent)]'
+                }
+              />
+              <span>{updateState.applying ? 'Updating…' : 'Update available'}</span>
+            </Button>
+          )}
         </div>
 
         <div aria-live="polite" className="mt-4 w-full max-w-md">

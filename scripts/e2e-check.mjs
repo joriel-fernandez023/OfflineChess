@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -248,6 +248,10 @@ async function main() {
       await clickButton(/^Play/)
       await clickButton(/Local Multiplayer/)
       await page.getByRole('heading', { name: 'One board. Two players.' }).waitFor()
+      assert(
+        !includesCI(await page.locator('main').innerText(), 'Set the clock and start playing'),
+        'Local multiplayer setup must not show the removed description paragraph',
+      )
       if (preset) {
         await page.getByRole('group', { name: 'Time control presets' }).getByRole('button', { name: preset }).click()
       }
@@ -288,6 +292,35 @@ async function main() {
       const dialog = resultDialog()
       await dialog.getByRole('heading', { name: title, exact: true }).waitFor({ timeout: 10000 })
       return dialog
+    }
+
+    const checkSwitchGeometry = async (switchLocator, label) => {
+      const geometry = await switchLocator.evaluate((button) => {
+        const track = button.children[1]
+        const knob = track.children[0]
+        const box = (element) => {
+          const rect = element.getBoundingClientRect()
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }
+        }
+        return { button: box(button), track: box(track), knob: box(knob) }
+      })
+      const insetLeft = geometry.knob.left - geometry.track.left
+      const insetRight = geometry.track.right - geometry.knob.right
+      const insetTop = geometry.knob.top - geometry.track.top
+      const insetBottom = geometry.track.bottom - geometry.knob.bottom
+      const format = (value) => value.toFixed(2)
+      assert(
+        insetLeft >= 1.5 && insetRight >= 1.5 && insetTop >= 1.5 && insetBottom >= 1.5,
+        `${label}: knob must sit inside its track with a visible inset (left ${format(insetLeft)}, right ${format(insetRight)}, top ${format(insetTop)}, bottom ${format(insetBottom)})`,
+      )
+      assert(
+        geometry.knob.left >= geometry.button.left &&
+          geometry.knob.right <= geometry.button.right &&
+          geometry.knob.top >= geometry.button.top &&
+          geometry.knob.bottom <= geometry.button.bottom,
+        `${label}: knob must stay inside the switch button`,
+      )
+      return geometry
     }
 
     const checkNoOverflow = async (target, label) => {
@@ -421,6 +454,55 @@ async function main() {
       assert((await page.getByRole('button', { name: banned }).count()) === 0, `Main menu must not offer a ${banned} button`)
     }
     assert((await page.locator('a').count()) === 0, 'Main menu should not contain external links')
+    assert((await page.getByText(/ready offline/i).count()) === 0, 'Main menu must not show the removed Ready offline badge')
+    const heroLayout = await page.evaluate(() => {
+      const hero = document.querySelector('section[aria-hidden="true"]')
+      if (!hero) return null
+      const box = (element) => {
+        const rect = element.getBoundingClientRect()
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+      }
+      const leaf = (text) => [...hero.querySelectorAll('div')].find((element) => element.children.length === 0 && element.textContent?.trim() === text)
+      const card = (text) => leaf(text)?.parentElement?.parentElement ?? null
+      const boardCard = hero.querySelector('.menu-hero-card')
+      const opponentsCard = card('11 opponents')
+      const downloadCard = card('Nothing to download')
+      if (!boardCard || !opponentsCard || !downloadCard) return null
+      return {
+        hero: box(hero),
+        board: box(boardCard),
+        opponents: box(opponentsCard),
+        download: box(downloadCard),
+        labels: ['11 opponents', 'Beginner to maximum', 'Nothing to download', 'Plays without a signal'].map((text) => {
+          const element = leaf(text)
+          return element ? { text, ...box(element), clipped: element.scrollWidth > element.clientWidth + 1 } : null
+        }),
+        viewportWidth: window.innerWidth,
+      }
+    })
+    assert(heroLayout, 'Main menu hero showcase should be present on desktop')
+    assert(
+      heroLayout.opponents.top >= heroLayout.board.bottom - 0.5 && heroLayout.download.top >= heroLayout.board.bottom - 0.5,
+      `Hero info cards must sit below the board card instead of overlapping it (board bottom ${heroLayout.board.bottom.toFixed(1)}, cards top ${heroLayout.opponents.top.toFixed(1)})`,
+    )
+    assert(
+      heroLayout.opponents.right <= heroLayout.download.left + 0.5,
+      'Hero info cards must not overlap each other',
+    )
+    for (const card of [heroLayout.board, heroLayout.opponents, heroLayout.download]) {
+      assert(
+        card.left >= heroLayout.hero.left - 0.5 &&
+          card.right <= heroLayout.hero.right + 0.5 &&
+          card.left >= 0 &&
+          card.right <= heroLayout.viewportWidth + 0.5,
+        'Hero cards must stay inside the hero column and viewport',
+      )
+    }
+    for (const label of heroLayout.labels) {
+      assert(label && !label.clipped, `Hero info text must be fully visible: ${JSON.stringify(label)}`)
+    }
+    await checkNoOverflow(page, 'main menu')
+    console.log('  hero info cards sit cleanly below the board with no overlap or clipping')
     await shot('01-menu.png')
 
     // ------------------------------------------------------------------
@@ -436,9 +518,22 @@ async function main() {
       `Unexpected settings sections: ${settingsSections.join(', ')}`,
     )
     assert((await page.locator('main input[type="range"]').count()) === 1, 'Settings should expose one volume slider')
+    const settingsText = normalize(await page.locator('main').innerText())
+    for (const removed of [
+      'Make it yours',
+      'Just the essentials',
+      'Tactile audio for button clicks',
+    ]) {
+      assert(!includesCI(settingsText, removed), `Settings must not show the removed text: ${removed}`)
+    }
 
     const soundSwitch = page.getByRole('switch', { name: 'Sound effects' })
     assert(await soundSwitch.isChecked(), 'Sound effects should default to on')
+    const soundGeometryOn = await checkSwitchGeometry(soundSwitch, 'Sound effects switch (on)')
+    assert(
+      soundGeometryOn.knob.right <= soundGeometryOn.track.right - 1.5,
+      'Sound switch knob must not spill past the right edge of its track when on',
+    )
     const initialStored = await storedSettings()
     assert(
       initialStored && initialStored.soundEnabled === true && initialStored.volume === 0.7 && initialStored.theme === 'emerald',
@@ -472,15 +567,22 @@ async function main() {
     const fullscreenSwitch = page.getByRole('switch', { name: 'Fullscreen' })
     assert(await fullscreenSwitch.isEnabled(), 'Fullscreen switch should be available')
     assert(!(await fullscreenSwitch.isChecked()), 'Fullscreen should start off')
+    const fullscreenGeometryOff = await checkSwitchGeometry(fullscreenSwitch, 'Fullscreen switch (off)')
+    assert(
+      fullscreenGeometryOff.knob.left >= fullscreenGeometryOff.track.left + 1.5,
+      'Fullscreen switch knob must sit inside the left edge of its track when off',
+    )
     await fullscreenSwitch.click()
     await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
     assert(await fullscreenSwitch.isChecked(), 'Fullscreen switch should report on')
     assert(includesCI(await fullscreenSwitch.innerText(), 'on'), 'Fullscreen switch should read On')
+    await checkSwitchGeometry(fullscreenSwitch, 'Fullscreen switch (on)')
     await shot('02-settings-fullscreen.png')
     await fullscreenSwitch.click()
     await page.waitForFunction(() => document.fullscreenElement === null)
     assert(!(await fullscreenSwitch.isChecked()), 'Fullscreen switch should report off again')
     assert(includesCI(await fullscreenSwitch.innerText(), 'off'), 'Fullscreen switch should read Off')
+    await checkSwitchGeometry(fullscreenSwitch, 'Fullscreen switch (off again)')
     console.log('  fullscreen toggle enters and exits fullscreen')
 
     await soundSwitch.click()
@@ -489,6 +591,7 @@ async function main() {
       SETTINGS_KEY,
     )
     assert(!(await soundSwitch.isChecked()), 'Sound switch should report off')
+    await checkSwitchGeometry(soundSwitch, 'Sound effects switch (off)')
     assert(await page.locator('#sound-volume').isDisabled(), 'Volume slider should disable when sound is off')
     await soundSwitch.click()
     await page.waitForFunction(
@@ -496,6 +599,8 @@ async function main() {
       SETTINGS_KEY,
     )
     assert(await soundSwitch.isChecked(), 'Sound switch should report on again')
+    await checkSwitchGeometry(soundSwitch, 'Sound effects switch (on again)')
+    console.log('  On/Off switch knobs stay centered inside their tracks in both states')
     assert(!(await page.locator('#sound-volume').isDisabled()), 'Volume slider should re-enable with sound on')
 
     const volumeSlider = page.locator('#sound-volume')
@@ -1059,9 +1164,118 @@ async function main() {
     await page.waitForTimeout(300)
 
     // ------------------------------------------------------------------
-    // 13. Mobile layout (390 x 844)
+    // 13. Manual update button (appears only while a new version is waiting)
     // ------------------------------------------------------------------
-    console.log('13. Mobile layout')
+    console.log('13. Update button')
+    const swPath = join(ROOT, 'dist', 'sw.js')
+    const originalSw = readFileSync(swPath, 'utf8')
+    assert(originalSw.length > 0, 'Service worker file should exist before the update check')
+    const updateButtonName = { name: 'Update available', exact: true }
+
+    // 13a. Website landing page: Install app stays, Update available joins only while waiting.
+    const updateContext = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    try {
+      const updatePage = await updateContext.newPage()
+      updatePage.on('pageerror', (error) => errors.push(`update landing pageerror: ${error.message}`))
+      updatePage.on('console', (message) => {
+        if (message.type() === 'error') errors.push(`update landing console: ${message.text()}`)
+      })
+      await updatePage.goto(URL, { waitUntil: 'domcontentloaded' })
+      await updatePage.locator('h1').waitFor()
+      await updatePage.evaluate(async () => {
+        await navigator.serviceWorker.ready
+      })
+      await updatePage.waitForTimeout(250)
+      const landingBefore = (await updatePage.getByRole('button').allInnerTexts()).map(normalize)
+      assert(
+        landingBefore.join('|') === 'Install app',
+        `Landing must not show an update button before a change is waiting, got ${landingBefore.join(', ')}`,
+      )
+
+      writeFileSync(swPath, `${originalSw}\n// e2e update: landing\n`)
+      await updatePage.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await updatePage.getByRole('button', updateButtonName).waitFor({ timeout: 20000 })
+      const landingDuring = (await updatePage.getByRole('button').allInnerTexts()).map(normalize)
+      console.log('  landing buttons with waiting update:', landingDuring.join(', '))
+      assert(
+        landingDuring.join('|') === 'Install app|Update available',
+        `Landing should show Update available next to Install app while waiting, got ${landingDuring.join(', ')}`,
+      )
+      assert((await updatePage.getByRole('navigation').count()) === 0, 'Landing update state must not show app navigation')
+      await checkNoOverflow(updatePage, 'landing with update')
+      await updatePage.screenshot({
+        path: join(SHOT_DIR, '00-website-update.png'),
+        fullPage: true,
+        animations: 'disabled',
+      })
+      console.log('  screenshot: 00-website-update.png')
+
+      await Promise.all([
+        updatePage.waitForEvent('load', { timeout: 20000 }),
+        updatePage.getByRole('button', updateButtonName).click(),
+      ])
+      await updatePage.locator('h1').waitFor()
+      await updatePage.getByRole('button', { name: 'Install app', exact: true }).waitFor()
+      assert(
+        (await updatePage.getByRole('button', updateButtonName).count()) === 0,
+        'Landing update button must disappear after reloading into the new version',
+      )
+      console.log('  landing update button appeared only for the waiting version and reloaded cleanly')
+    } finally {
+      writeFileSync(swPath, originalSw)
+      await updateContext.close()
+    }
+
+    // 13b. Installed app: normal menu is Play / Settings / Exit; while waiting,
+    // Update available joins at the top, applies the update and reloads.
+    await waitForMenu()
+    const menuBeforeUpdate = (await page.getByRole('navigation', { name: 'Main menu' }).getByRole('button').allInnerTexts()).map(
+      normalize,
+    )
+    assert(
+      menuBeforeUpdate.join('|') === 'Play|Settings|Exit',
+      `Menu must not show an update button before a change is waiting, got ${menuBeforeUpdate.join(', ')}`,
+    )
+    try {
+      writeFileSync(swPath, `${originalSw}\n// e2e update: app menu\n`)
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await page.getByRole('button', updateButtonName).waitFor({ timeout: 20000 })
+      const menuWithUpdate = (await page.getByRole('navigation', { name: 'Main menu' }).getByRole('button').allInnerTexts()).map(
+        normalize,
+      )
+      console.log('  menu buttons with waiting update:', menuWithUpdate.join(', '))
+      assert(
+        menuWithUpdate.join('|') === 'Update available|Play|Settings|Exit',
+        `Menu should add Update available at the top only while waiting, got ${menuWithUpdate.join(', ')}`,
+      )
+      await checkNoOverflow(page, 'menu with update')
+      await shot('14-update-menu.png')
+
+      await Promise.all([
+        page.waitForEvent('load', { timeout: 20000 }),
+        page.getByRole('button', updateButtonName).click(),
+      ])
+      await waitForMenu()
+      assert(
+        (await page.getByRole('button', updateButtonName).count()) === 0,
+        'App update button must disappear after reloading into the new version',
+      )
+      const menuAfterUpdate = (await page.getByRole('navigation', { name: 'Main menu' }).getByRole('button').allInnerTexts()).map(
+        normalize,
+      )
+      assert(
+        menuAfterUpdate.join('|') === 'Play|Settings|Exit',
+        `Menu should return to Play / Settings / Exit after updating, got ${menuAfterUpdate.join(', ')}`,
+      )
+      console.log('  app menu update button appeared only for the waiting version and reloaded cleanly')
+    } finally {
+      writeFileSync(swPath, originalSw)
+    }
+
+    // ------------------------------------------------------------------
+    // 14. Mobile layout (390 x 844)
+    // ------------------------------------------------------------------
+    console.log('14. Mobile layout')
     const mobileContext = await browser.newContext({
       viewport: { width: 390, height: 844 },
       deviceScaleFactor: 2,
@@ -1077,6 +1291,7 @@ async function main() {
     })
     await mobile.goto(URL, { waitUntil: 'domcontentloaded' })
     await mobile.getByRole('navigation', { name: 'Main menu' }).waitFor()
+    assert((await mobile.getByText(/ready offline/i).count()) === 0, 'Mobile menu must not show the removed Ready offline badge')
     await checkNoOverflow(mobile, 'mobile menu')
     await shot('15-mobile-menu.png', mobile)
 
@@ -1130,6 +1345,12 @@ async function main() {
 
     await mobile.getByRole('button', { name: /^Settings/ }).click()
     await mobile.getByRole('heading', { name: 'Settings', exact: true }).waitFor()
+    const mobileSettingsText = normalize(await mobile.locator('main').innerText())
+    for (const removed of ['Make it yours', 'Just the essentials', 'Tactile audio for button clicks']) {
+      assert(!includesCI(mobileSettingsText, removed), `Mobile settings must not show the removed text: ${removed}`)
+    }
+    await checkSwitchGeometry(mobile.getByRole('switch', { name: 'Sound effects' }), 'mobile sound switch (on)')
+    await checkSwitchGeometry(mobile.getByRole('switch', { name: 'Fullscreen' }), 'mobile fullscreen switch (off)')
     await checkNoOverflow(mobile, 'mobile settings')
     await shot('19-mobile-settings.png', mobile)
     await mobile.getByRole('button', { name: /Main menu/ }).click()

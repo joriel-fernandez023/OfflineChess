@@ -7,7 +7,13 @@ import { WebsiteLanding } from './screens/WebsiteLanding'
 import { applyTheme, loadSettings, saveSettings, type Settings } from './settings/settings'
 import { installAudioUnlock, sound } from './settings/sound'
 import type { GameConfig } from './game/types'
-import { applyWaitingUpdate, isStandaloneDisplay, subscribeToUpdate } from './pwa'
+import {
+  applyWaitingUpdate,
+  getUpdateState,
+  isStandaloneDisplay,
+  subscribeToUpdate,
+  type UpdateState,
+} from './pwa'
 import { ExitIcon } from './components/Icons'
 
 type Screen = 'menu' | 'play' | 'game' | 'settings'
@@ -25,7 +31,7 @@ function App({ initialSettings }: AppProps) {
   const [gameConfig, setGameConfig] = useState<GameConfig | null>(null)
   const [setupSeed, setSetupSeed] = useState<GameConfig | null>(null)
   const [exitNotice, setExitNotice] = useState(false)
-  const [updateReady, setUpdateReady] = useState(false)
+  const [updateState, setUpdateState] = useState<UpdateState>(() => getUpdateState())
   const nextGameId = useRef(1)
   const exitTimer = useRef<number | null>(null)
 
@@ -39,11 +45,12 @@ function App({ initialSettings }: AppProps) {
   // Unlock audio on the first interaction (browser autoplay policy).
   useEffect(() => installAudioUnlock(), [])
 
-  // A waiting update is only applied on the main menu, never mid-game.
-  useEffect(() => subscribeToUpdate(() => setUpdateReady(true)), [])
-  useEffect(() => {
-    if (updateReady && screen === 'menu') applyWaitingUpdate()
-  }, [screen, updateReady])
+  // Updates are manual: the button only appears when a new version is waiting,
+  // and clicking it is the only thing that reloads the page.
+  useEffect(() => subscribeToUpdate(setUpdateState), [])
+  const handleUpdate = useCallback(() => {
+    applyWaitingUpdate()
+  }, [])
 
   useEffect(
     () => () => {
@@ -111,11 +118,21 @@ function App({ initialSettings }: AppProps) {
     }
   }, [gameConfig])
 
-  if (!standalone) return <WebsiteLanding />
+  if (!standalone) {
+    return <WebsiteLanding updateState={updateState} onUpdate={handleUpdate} />
+  }
 
   return (
     <>
-      {screen === 'menu' && <MainMenu onPlay={handlePlay} onSettings={handleSettings} onExit={handleExit} />}
+      {screen === 'menu' && (
+        <MainMenu
+          onPlay={handlePlay}
+          onSettings={handleSettings}
+          onExit={handleExit}
+          updateState={updateState}
+          onUpdate={handleUpdate}
+        />
+      )}
 
       {screen === 'play' && (
         <PlaySetup

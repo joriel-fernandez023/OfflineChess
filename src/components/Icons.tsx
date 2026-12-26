@@ -191,6 +191,15 @@ export function DownloadIcon(props: IconProps) {
   )
 }
 
+export function RefreshIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" />
+      <path d="M19.5 4.5V10H14" />
+    </Svg>
+  )
+}
+
 export function FullscreenIcon(props: IconProps) {
   return (
     <Svg {...props}>

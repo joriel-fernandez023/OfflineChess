@@ -1,5 +1,6 @@
 import type { PieceSymbol } from 'chess.js'
 import type { Color } from '../game/types'
+import type { UpdateState } from '../pwa'
 import { Button } from '../components/Button'
 import {
   CheckIcon,
@@ -7,6 +8,7 @@ import {
   CpuIcon,
   ExitIcon,
   PlayIcon,
+  RefreshIcon,
   SettingsIcon,
   SparkIcon,
 } from '../components/Icons'
@@ -16,6 +18,8 @@ interface MainMenuProps {
   onPlay: () => void
   onSettings: () => void
   onExit: () => void
+  updateState: UpdateState
+  onUpdate: () => void
 }
 
 interface ArtPiece {
@@ -88,7 +92,7 @@ function HeroBoard() {
   return <div className="grid aspect-square w-full grid-cols-8 overflow-hidden rounded-[18px]">{cells}</div>
 }
 
-export function MainMenu({ onPlay, onSettings, onExit }: MainMenuProps) {
+export function MainMenu({ onPlay, onSettings, onExit, updateState, onUpdate }: MainMenuProps) {
   return (
     <div className="app-shell menu-stage relative flex min-h-dvh flex-col overflow-hidden">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -104,19 +108,12 @@ export function MainMenu({ onPlay, onSettings, onExit }: MainMenuProps) {
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_-10%,rgba(255,255,255,0.06),transparent_55%)]" />
       </div>
 
-      <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 pt-6 sm:px-8 sm:pt-8">
+      <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center px-5 pt-6 sm:px-8 sm:pt-8">
         <div className="flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent-soft)] shadow-[0_10px_28px_-14px_var(--accent-glow)]">
             <PieceIcon color="w" type="n" className="h-6.5 w-6.5" />
           </span>
           <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-[var(--muted)]">Offline Chess</span>
-        </div>
-        <div className="flex items-center gap-2 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_70%,transparent)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted)] backdrop-blur-sm">
-          <span className="relative flex h-1.5 w-1.5">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--accent)] opacity-50" />
-            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-          </span>
-          Ready offline
         </div>
       </header>
 
@@ -138,6 +135,29 @@ export function MainMenu({ onPlay, onSettings, onExit }: MainMenuProps) {
           </p>
 
           <nav className="mt-8 flex w-full max-w-[21rem] flex-col gap-3" aria-label="Main menu">
+            {updateState.available && (
+              <Button
+                variant="accent"
+                size="xl"
+                fullWidth
+                disabled={updateState.applying}
+                className="group justify-start text-[17px]"
+                onClick={onUpdate}
+              >
+                <RefreshIcon
+                  className={
+                    updateState.applying
+                      ? 'h-5 w-5 animate-spin text-[var(--accent)] motion-reduce:animate-none'
+                      : 'h-5 w-5 text-[var(--accent)]'
+                  }
+                />
+                <span>{updateState.applying ? 'Updating…' : 'Update available'}</span>
+                <ChevronRightIcon
+                  className="ml-auto h-4.5 w-4.5 text-[var(--accent)] opacity-60 transition-transform duration-150 group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              </Button>
+            )}
             <Button variant="primary" size="xl" fullWidth className="group justify-start text-[17px]" onClick={onPlay}>
               <PlayIcon className="h-5 w-5" />
               <span>Play</span>
@@ -192,7 +212,7 @@ export function MainMenu({ onPlay, onSettings, onExit }: MainMenuProps) {
           </div>
         </section>
 
-        <section className="relative hidden justify-center lg:flex" aria-hidden="true">
+        <section className="hidden flex-col items-center justify-center gap-4 lg:flex" aria-hidden="true">
           <div className="menu-hero relative w-full max-w-[428px]">
             <div
               className="absolute -inset-8 -z-10 rounded-[48px] opacity-45 blur-3xl"
@@ -235,24 +255,26 @@ export function MainMenu({ onPlay, onSettings, onExit }: MainMenuProps) {
                 </div>
               </div>
             </div>
+          </div>
 
-            <div className="menu-float-a absolute -right-5 top-16 flex items-center gap-2.5 rounded-2xl border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--surface)_90%,transparent)] px-3.5 py-3 shadow-[0_24px_50px_-22px_rgba(0,0,0,0.85)] backdrop-blur-md">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+          <div className="grid w-full max-w-[428px] grid-cols-2 gap-3">
+            <div className="flex items-center gap-2.5 rounded-2xl border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--surface)_90%,transparent)] px-3.5 py-3 shadow-[0_24px_50px_-30px_rgba(0,0,0,0.85)] backdrop-blur-md">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
                 <CpuIcon className="h-4 w-4" />
               </span>
-              <div>
+              <div className="min-w-0">
                 <div className="text-[11px] font-semibold leading-tight text-[var(--text)]">11 opponents</div>
-                <div className="text-[10px] text-[var(--muted)]">Beginner to maximum</div>
+                <div className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">Beginner to maximum</div>
               </div>
             </div>
 
-            <div className="menu-float-b absolute -bottom-7 -left-7 flex items-center gap-2.5 rounded-2xl border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--surface)_90%,transparent)] px-3.5 py-3 shadow-[0_24px_50px_-22px_rgba(0,0,0,0.85)] backdrop-blur-md">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)]">
+            <div className="flex items-center gap-2.5 rounded-2xl border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--surface)_90%,transparent)] px-3.5 py-3 shadow-[0_24px_50px_-30px_rgba(0,0,0,0.85)] backdrop-blur-md">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)]">
                 <CheckIcon className="h-4 w-4" />
               </span>
-              <div>
+              <div className="min-w-0">
                 <div className="text-[11px] font-semibold leading-tight text-[var(--text)]">Nothing to download</div>
-                <div className="text-[10px] text-[var(--muted)]">Plays without a signal</div>
+                <div className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">Plays without a signal</div>
               </div>
             </div>
           </div>
