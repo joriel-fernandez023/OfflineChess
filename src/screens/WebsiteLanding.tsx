@@ -152,8 +152,17 @@ export function WebsiteLanding({ updateState, onUpdate }: WebsiteLandingProps) {
         )}
       </main>
 
-      <footer className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-center px-5 pb-6 text-center text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--muted)] opacity-80 sm:px-8">
-        No account · No ads · Works offline
+      <footer className="relative z-10 mx-auto flex w-full max-w-6xl flex-col items-center justify-center gap-1.5 px-5 pb-6 text-center text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--muted)] opacity-80 sm:px-8">
+        <span>No account · No ads · Works offline</span>
+        <span className="max-w-full text-[11px] normal-case tracking-normal [overflow-wrap:anywhere]">
+          Feedback and concerns:{' '}
+          <a
+            href="mailto:jorielcelofernandez@gmail.com"
+            className="font-semibold text-[var(--accent)] underline decoration-[color-mix(in_srgb,var(--accent)_45%,transparent)] underline-offset-4 transition-colors hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]"
+          >
+            jorielcelofernandez@gmail.com
+          </a>
+        </span>
       </footer>
     </div>
   )

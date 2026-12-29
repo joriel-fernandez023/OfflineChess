@@ -381,7 +381,19 @@ async function main() {
       landingButtons.join('|') === 'Install app',
       `Website landing should show only its install button, got ${landingButtons.join(', ')}`,
     )
-    assert((await websitePage.locator('a').count()) === 0, 'Website landing should not contain links')
+    const landingLinks = await websitePage
+      .locator('a')
+      .evaluateAll((links) => links.map((link) => ({ text: link.textContent?.trim() ?? '', href: link.getAttribute('href') ?? '' })))
+    assert(
+      landingLinks.length === 1 &&
+        landingLinks[0].text === 'jorielcelofernandez@gmail.com' &&
+        landingLinks[0].href === 'mailto:jorielcelofernandez@gmail.com',
+      `Website landing should link only the feedback email, got ${JSON.stringify(landingLinks)}`,
+    )
+    assert(
+      normalize(await websitePage.locator('footer').innerText()).includes('Feedback and concerns: jorielcelofernandez@gmail.com'),
+      'Website footer should show the feedback contact',
+    )
     const landingText = normalize(await websitePage.locator('main').innerText())
     assert(
       landingText.includes('installable chess app for focused play') &&
@@ -434,6 +446,10 @@ async function main() {
     await websitePage.reload({ waitUntil: 'domcontentloaded' })
     await websitePage.locator('h1').waitFor()
     assert((await websitePage.getByRole('navigation').count()) === 0, 'Mobile website landing must not show app navigation')
+    assert(
+      await websitePage.getByRole('link', { name: 'jorielcelofernandez@gmail.com', exact: true }).isVisible(),
+      'Mobile website landing should show the feedback email link',
+    )
     await checkNoOverflow(websitePage, 'mobile website landing')
     await shot('00-website-mobile.png', websitePage)
     await websiteContext.close()
