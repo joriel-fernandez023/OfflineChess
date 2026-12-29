@@ -749,6 +749,37 @@ async function main() {
       'Bot thinking time caption should explain the selection',
     )
     await shot('04-setup-single.png')
+    const setupBoxes = await page.locator('main section').evaluateAll((sections) =>
+      sections.map((section) => {
+        const rect = section.getBoundingClientRect()
+        return {
+          text: (section.textContent ?? '').replace(/\s+/g, ' ').trim(),
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+        }
+      }),
+    )
+    const setupBox = (label, matcher) => {
+      const box = setupBoxes.find((candidate) => candidate.text.includes(matcher))
+      assert(box, `Single-player setup is missing the ${label} box`)
+      return box
+    }
+    const opponentBox = setupBox('Opponent', 'Step 01')
+    const sideBox = setupBox('Your side', 'Step 02')
+    const thinkingBox = setupBox('Bot thinking time', 'Step 03')
+    const timeBox = setupBox('Time control', 'Step 04')
+    const startBox = setupBox('Start game', 'Start game')
+    const aligned = (first, second) => Math.abs(first.left - second.left) <= 1 && Math.abs(first.right - second.right) <= 1
+    assert(aligned(opponentBox, startBox), 'Start game box should align horizontally with the Opponent box')
+    assert(near(startBox.top - opponentBox.bottom, 16, 2), 'Start game box should sit directly below the Opponent box')
+    assert(
+      aligned(sideBox, thinkingBox) && aligned(thinkingBox, timeBox),
+      'Your side, Bot thinking time and Time control boxes should share the same column edges',
+    )
+    assert(near(thinkingBox.top - sideBox.bottom, 16, 2), 'Bot thinking time box should sit directly below Your side')
+    assert(near(timeBox.top - thinkingBox.bottom, 16, 2), 'Time control box should sit directly below Bot thinking time')
     await clickButton('Start game')
 
     await page.getByRole('grid', { name: 'Chess board' }).waitFor()
