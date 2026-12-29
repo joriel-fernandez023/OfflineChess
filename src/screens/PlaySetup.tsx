@@ -425,10 +425,6 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
                 <h2 className="mt-0.5 font-display text-2xl font-semibold tracking-tight text-[var(--text)]">
                   Bot thinking time
                 </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
-                  Cap how long Stockfish may think per move. With little clock left it speeds up automatically: 75% at
-                  3:00 down to 1:00, then 25% under 1:00.
-                </p>
                 <div
                   className="mt-3 grid grid-cols-4 gap-1.5 sm:grid-cols-7"
                   role="group"

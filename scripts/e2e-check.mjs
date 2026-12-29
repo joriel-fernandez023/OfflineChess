@@ -738,8 +738,14 @@ async function main() {
       (await thinkGroup.getByRole('button', { name: '5s', exact: true }).getAttribute('aria-pressed')) === 'true',
       'Selected bot thinking time should be pressed',
     )
+    const setupText = await page.locator('main').innerText()
     assert(
-      (await page.locator('main').innerText()).includes('Stockfish may think for up to 5s per move.'),
+      !setupText.includes('Cap how long Stockfish may think per move') &&
+        !setupText.includes('speeds up automatically'),
+      'Single-player setup must not show the removed bot thinking-time explanation',
+    )
+    assert(
+      setupText.includes('Stockfish may think for up to 5s per move.'),
       'Bot thinking time caption should explain the selection',
     )
     await shot('04-setup-single.png')
@@ -1014,6 +1020,35 @@ async function main() {
       'Move review must not add an Undo or takeback button',
     )
     assert((await reviewStatus()) === 'Start position', `Fresh game should show Start position, got "${await reviewStatus()}"`)
+    assert(
+      !(await page.locator('main').innerText()).includes('Right-drag on the board to draw a green arrow'),
+      'Gameplay must not show the removed right-drag hint text',
+    )
+    const asideSections = await page.locator('aside > section').evaluateAll((sections) =>
+      sections.map((section) => {
+        const rect = section.getBoundingClientRect()
+        return {
+          left: rect.left,
+          right: rect.right,
+          text: (section.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 28),
+        }
+      }),
+    )
+    assert(
+      asideSections.length === 3 &&
+        asideSections[0].text.startsWith('Match') &&
+        asideSections[1].text.includes('Move review') &&
+        asideSections[2].text.startsWith('Moves'),
+      `Move review card should sit between Match and Moves, got ${JSON.stringify(asideSections)}`,
+    )
+    assert(
+      asideSections.every(
+        (section) =>
+          Math.abs(section.left - asideSections[1].left) <= 1 &&
+          Math.abs(section.right - asideSections[1].right) <= 1,
+      ),
+      `Move review card should align with Match and Moves cards, got ${JSON.stringify(asideSections)}`,
+    )
     await localMove('e2', 'e4', 1)
     await localMove('e7', 'e5', 2)
     await localMove('g1', 'f3', 3)

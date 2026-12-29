@@ -734,54 +734,6 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_78%,transparent)] px-2.5 py-2 backdrop-blur-sm">
-            <div className="flex items-center gap-1.5" role="group" aria-label="Move review">
-              <Button
-                variant="surface"
-                size="sm"
-                className="h-9 w-9 px-0"
-                aria-label="Previous move"
-                title="Previous move (Left arrow)"
-                disabled={viewingPly <= 0}
-                onClick={goToPrevious}
-              >
-                <ChevronLeftIcon className="h-4 w-4" />
-              </Button>
-              <span
-                className="min-w-[8.75rem] text-center text-[11px] font-semibold text-[var(--muted)]"
-                aria-live="polite"
-                data-review-status
-              >
-                {isReviewing
-                  ? viewingPly === 0
-                    ? `Reviewing start position · ${snapshot.ply} ${snapshot.ply === 1 ? 'move' : 'moves'} played`
-                    : `Reviewing move ${viewingPly} of ${snapshot.ply}`
-                  : snapshot.ply === 0
-                    ? 'Start position'
-                    : `Live · move ${snapshot.ply}`}
-              </span>
-              <Button
-                variant="surface"
-                size="sm"
-                className="h-9 w-9 px-0"
-                aria-label="Next move"
-                title="Next move (Right arrow)"
-                disabled={!isReviewing || viewingPly >= snapshot.ply}
-                onClick={goToNext}
-              >
-                <ChevronRightIcon className="h-4 w-4" />
-              </Button>
-              {isReviewing && (
-                <Button variant="accent" size="sm" className="h-9 px-3" onClick={goToLive}>
-                  Live
-                </Button>
-              )}
-            </div>
-            <span className="text-[11px] leading-tight text-[var(--muted)]">
-              Right-drag on the board to draw a green arrow.
-            </span>
-          </div>
-
           {preMove ? (
             <div
               className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[color-mix(in_srgb,var(--accent)_38%,transparent)] bg-[var(--accent-soft)] px-3 py-2"
@@ -952,6 +904,56 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
               <FlagIcon className="h-4 w-4" />
               Resign
             </Button>
+          </section>
+
+          <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_78%,transparent)] p-4 backdrop-blur-sm sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">
+                Move review
+              </span>
+              {isReviewing && (
+                <Button variant="accent" size="sm" className="h-8 px-2.5" onClick={goToLive}>
+                  Live
+                </Button>
+              )}
+            </div>
+            <div className="mt-3 flex items-center gap-2" role="group" aria-label="Move review">
+              <Button
+                variant="surface"
+                size="sm"
+                className="h-9 w-9 shrink-0 px-0"
+                aria-label="Previous move"
+                title="Previous move (Left arrow)"
+                disabled={viewingPly <= 0}
+                onClick={goToPrevious}
+              >
+                <ChevronLeftIcon className="h-4 w-4" />
+              </Button>
+              <span
+                className="min-w-0 flex-1 text-center text-[11px] font-semibold leading-tight text-[var(--muted)]"
+                aria-live="polite"
+                data-review-status
+              >
+                {isReviewing
+                  ? viewingPly === 0
+                    ? `Reviewing start position · ${snapshot.ply} ${snapshot.ply === 1 ? 'move' : 'moves'} played`
+                    : `Reviewing move ${viewingPly} of ${snapshot.ply}`
+                  : snapshot.ply === 0
+                    ? 'Start position'
+                    : `Live · move ${snapshot.ply}`}
+              </span>
+              <Button
+                variant="surface"
+                size="sm"
+                className="h-9 w-9 shrink-0 px-0"
+                aria-label="Next move"
+                title="Next move (Right arrow)"
+                disabled={!isReviewing || viewingPly >= snapshot.ply}
+                onClick={goToNext}
+              >
+                <ChevronRightIcon className="h-4 w-4" />
+              </Button>
+            </div>
           </section>
 
           <section className="flex min-h-0 flex-col rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_78%,transparent)] p-4 backdrop-blur-sm sm:p-5">
