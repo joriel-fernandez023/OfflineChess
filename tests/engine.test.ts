@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   boardOrientationFor,
   engineMoveToCoordinates,
+  moveSearchCommand,
   parseUciMove,
 } from '../src/game/engine'
+import { getLevel } from '../src/game/levels'
 
 describe('engine move parsing', () => {
   it('parses ordinary UCI moves', () => {
@@ -39,5 +41,14 @@ describe('engine move parsing', () => {
   it('flips the board for a human playing Black', () => {
     expect(boardOrientationFor('w')).toBe('white')
     expect(boardOrientationFor('b')).toBe('black')
+  })
+
+  it('applies the thinking-time cap to fixed-depth and full-strength searches alike', () => {
+    const beginner = getLevel('beginner')
+    const modern = getLevel('modern')
+    expect(beginner.profile.fixedDepth).toBe(true)
+    expect(moveSearchCommand(beginner.profile, 5_000)).toBe('go movetime 5000 depth 1')
+    expect(moveSearchCommand(getLevel('advance-2').profile, 1_500)).toBe('go movetime 1500 depth 8')
+    expect(moveSearchCommand(modern.profile, 1_500)).toBe('go movetime 1500')
   })
 })

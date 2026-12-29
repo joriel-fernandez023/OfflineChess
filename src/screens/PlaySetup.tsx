@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getStockfish } from '../game/engine'
-import { DIFFICULTY_LEVELS, getLevel, isDifficultyId, type DifficultyId } from '../game/levels'
+import {
+  BOT_THINK_OPTIONS,
+  DIFFICULTY_LEVELS,
+  formatThinkTime,
+  getLevel,
+  isDifficultyId,
+  type DifficultyId,
+} from '../game/levels'
 import { clampTimeControl, DEFAULT_TIME_CONTROL } from '../game/timeControls'
 import type { GameConfig, GameMode, SideChoice, TimeControl } from '../game/types'
 import { cx } from '../lib/cx'
@@ -26,6 +33,7 @@ export interface StartOptions {
   difficulty: DifficultyId | null
   sideChoice: SideChoice
   timeControl: TimeControl
+  botThinkMs: number | null
 }
 
 interface PlaySetupProps {
@@ -45,6 +53,7 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
   const [timeControl, setTimeControl] = useState<TimeControl>(() =>
     seed ? { ...seed.timeControl } : { ...DEFAULT_TIME_CONTROL },
   )
+  const [botThinkMs, setBotThinkMs] = useState<number | null>(() => seed?.botThinkMs ?? null)
   const [engineState, setEngineState] = useState<EngineLoadState>(() => (engine.isReady ? 'ready' : 'loading'))
   const [engineError, setEngineError] = useState('')
 
@@ -94,6 +103,7 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
       difficulty: mode === 'single' ? difficulty : null,
       sideChoice: mode === 'single' ? sideChoice : 'w',
       timeControl: clampTimeControl(timeControl),
+      botThinkMs: mode === 'single' ? botThinkMs : null,
     })
   }
 
@@ -412,7 +422,51 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
               </section>
 
               <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 sm:p-5">
-                <div className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Step 03</div>
+                <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Step 03</div>
+                <h2 className="mt-0.5 font-display text-2xl font-semibold tracking-tight text-[var(--text)]">
+                  Bot thinking time
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
+                  Cap how long Stockfish may think per move. With little clock left it speeds up automatically: 75% at
+                  3:00 down to 1:00, then 25% under 1:00.
+                </p>
+                <div
+                  className="mt-3 grid grid-cols-4 gap-1.5 sm:grid-cols-7"
+                  role="group"
+                  aria-label="Bot thinking time"
+                >
+                  {BOT_THINK_OPTIONS.map((option) => {
+                    const selected = botThinkMs === option.value
+                    return (
+                      <button
+                        key={option.label}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          clickSound()
+                          setBotThinkMs(option.value)
+                        }}
+                        className={cx(
+                          'cursor-pointer rounded-xl border px-1 py-2 text-center text-xs font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] active:scale-[0.98]',
+                          selected
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)] shadow-[0_8px_20px_-16px_var(--accent-glow)]'
+                            : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]',
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="mt-2.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                  {botThinkMs === null
+                    ? `Default uses ${selectedLevel.name}'s built-in pace, up to ${formatThinkTime(selectedLevel.profile.maxThinkMs)} per move.`
+                    : `Stockfish may think for up to ${formatThinkTime(botThinkMs)} per move.`}
+                </p>
+              </section>
+
+              <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 sm:p-5">
+                <div className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Step 04</div>
                 <TimeControlPicker value={timeControl} onChange={setTimeControl} />
               </section>
 

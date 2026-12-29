@@ -16,6 +16,15 @@ export interface EngineSearchRequest {
   budgetMs: number
 }
 
+/**
+ * Every level, including the fixed-depth learning tiers, is capped by the same
+ * movetime budget so the chosen thinking time and low-clock speed-up always apply.
+ */
+export function moveSearchCommand(profile: EngineProfile, budgetMs: number): string {
+  const movetime = Math.max(1, Math.round(budgetMs))
+  return profile.depth !== null ? `go movetime ${movetime} depth ${profile.depth}` : `go movetime ${movetime}`
+}
+
 export interface EngineAnalysisRequest {
   fen: string
   /** Time the engine is allowed to search this position. */
@@ -362,15 +371,9 @@ export class StockfishClient {
       this.post(`setoption name MultiPV value ${profile.multiPv}`)
       this.post(`position fen ${job.request.fen}`)
 
-      if (profile.fixedDepth && profile.depth !== null) {
-        this.post(`go depth ${profile.depth}`)
-      } else if (profile.depth !== null) {
-        this.post(`go movetime ${Math.max(1, Math.round(budgetMs))} depth ${profile.depth}`)
-      } else {
-        this.post(`go movetime ${Math.max(1, Math.round(budgetMs))}`)
-      }
+      this.post(moveSearchCommand(profile, budgetMs))
 
-      guardMs = profile.fixedDepth ? 4000 : Math.max(1800, Math.round(budgetMs) + 1800)
+      guardMs = Math.max(1800, Math.round(budgetMs) + 1800)
     } else {
       const movetimeMs = Math.max(1, Math.round(job.request.movetimeMs))
       search = { ...common, kind: 'evaluate', request: job.request, resolve: job.resolve }

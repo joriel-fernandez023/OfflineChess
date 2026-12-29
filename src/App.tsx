@@ -99,6 +99,7 @@ function App({ initialSettings }: AppProps) {
       humanColor,
       sideChoice: options.sideChoice,
       timeControl: options.timeControl,
+      botThinkMs: options.mode === 'single' ? options.botThinkMs : null,
     }
 
     setSetupSeed(null)

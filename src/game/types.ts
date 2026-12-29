@@ -35,4 +35,6 @@ export interface GameConfig {
   humanColor: Color
   sideChoice: SideChoice
   timeControl: TimeControl
+  /** Optional engine thinking-time cap in milliseconds; null or omitted uses the level's built-in pace. */
+  botThinkMs?: number | null
 }

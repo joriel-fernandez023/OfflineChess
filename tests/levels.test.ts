@@ -5,6 +5,8 @@ import {
   computeThinkBudget,
   getLevel,
   isDifficultyId,
+  resolveThinkCap,
+  thinkTimeFactor,
 } from '../src/game/levels'
 
 describe('difficulty levels', () => {
@@ -102,5 +104,33 @@ describe('engine think budget', () => {
     expect(scramble).toBeGreaterThan(0)
     expect(scramble).toBeLessThan(comfortable)
     expect(scramble).toBeLessThan(250)
+  })
+
+  it('uses the configured bot thinking override or the level default', () => {
+    const expert = getLevel('expert')
+    const beginner = getLevel('beginner')
+    expect(resolveThinkCap(expert, null)).toBe(expert.profile.maxThinkMs)
+    expect(resolveThinkCap(expert, undefined)).toBe(expert.profile.maxThinkMs)
+    expect(resolveThinkCap(expert, 5_000)).toBe(5_000)
+    expect(resolveThinkCap(beginner, 5_000)).toBe(5_000)
+    expect(computeThinkBudget(expert, 600_000, 0, 5_000)).toBe(5_000)
+    expect(computeThinkBudget(beginner, 600_000, 0, 5_000)).toBe(5_000)
+  })
+
+  it('speeds the bot up from 3:00 to 1:00 and again under 1:00', () => {
+    const expert = getLevel('expert')
+    expect(thinkTimeFactor(600_000)).toBe(1)
+    expect(thinkTimeFactor(180_001)).toBe(1)
+    expect(thinkTimeFactor(180_000)).toBe(0.75)
+    expect(thinkTimeFactor(120_000)).toBe(0.75)
+    expect(thinkTimeFactor(60_000)).toBe(0.75)
+    expect(thinkTimeFactor(59_999)).toBe(0.25)
+
+    expect(computeThinkBudget(expert, 600_000, 0, 4_000)).toBe(4_000)
+    expect(computeThinkBudget(expert, 180_000, 0, 4_000)).toBe(3_000)
+    expect(computeThinkBudget(expert, 60_000, 0, 4_000)).toBe(3_000)
+    expect(computeThinkBudget(expert, 59_999, 0, 4_000)).toBe(1_000)
+    expect(computeThinkBudget(expert, 180_000, 0)).toBe(900)
+    expect(computeThinkBudget(expert, 59_999, 0)).toBe(300)
   })
 })

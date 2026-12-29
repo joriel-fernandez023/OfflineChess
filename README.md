@@ -20,6 +20,17 @@ Built with React 19, TypeScript, Vite, Tailwind CSS 4, `chess.js`, a local Stock
   time control (1–90 minutes per side, 0–60 seconds increment per move).
 - **Complete rules** — legal move generation, castling, en passant, promotion with a piece picker, check, checkmate,
   stalemate, threefold repetition, the fifty-move rule and insufficient material (handled by `chess.js`).
+- **Move review during play** — step backwards and forwards through the game with the controls under the board or the
+  `←` / `→` keys while live clocks and the opponent keep going; reviewed positions are read-only and there is no undo or
+  takeback. `Live` or `Escape` returns to the current position.
+- **Pre-moves in both modes** — while the opponent is thinking, select your piece and destination to queue your next
+  move. It is validated and played automatically when your turn arrives, or cleared with a notice if it is no longer
+  legal. A queued pre-move can be cancelled before it runs.
+- **Manual board arrows** — hold the right mouse button on any square (empty or occupied), drag to another square and
+  release to draw a green arrow. Multiple arrows can be drawn; right-click without dragging or `Escape` clears them,
+  and they clear automatically when the position changes, the board flips or you step through review.
+- **Adjustable bot thinking time** — before a single-player game, cap how long Stockfish may think per move
+  (Default, 0.5s, 1s, 2s, 3s, 5s or 10s). The choice persists through Rematch and Change setup.
 - **Board orientation** — in Single Player your chosen colour always stays at the bottom (White, Black or Random).
   Local Multiplayer starts with White at the bottom and flips after every move so the side to move is always at the
   bottom.
@@ -47,25 +58,40 @@ Built with React 19, TypeScript, Vite, Tailwind CSS 4, `chess.js`, a local Stock
 
 - Click a piece, then click its destination square (legal targets are marked; captures are ringed).
 - Or drag a piece onto its destination.
+- While the opponent is thinking, click or drag one of your own pieces to its destination to queue a **pre-move**. The
+  queued move shows under the board with **Cancel pre-move**; clicking the origin square again or pressing `Escape`
+  also cancels it. Once the opponent moves, the pre-move is checked against the real position and played immediately if
+  legal; otherwise it is dropped with a "Pre-move cleared" notice.
+- Use the **Previous move** / **Next move** arrows under the board (or `←` / `→`) to review earlier positions, and
+  **Live** (or `Escape`) to return. Reviewed positions are read-only; the live game — including clocks and the engine —
+  keeps running. There is no undo or takeback.
+- Hold the **right mouse button** on any square (empty or occupied), drag to a target square and release to draw a
+  green annotation arrow. Draw as many as you like; right-click without dragging or press `Escape` to clear them. They
+  are purely visual and disappear when the position changes, the board flips or you step through review.
 - When a pawn reaches the last rank, pick Queen, Rook, Bishop or Knight. Cancel (or Escape) aborts the move. In timed
   games your clock keeps running while the picker is open.
 - **Resign** ends the game (in Local Multiplayer you choose who resigns). After the result dialog opens, **Analyze game**
   reviews the finished game, **Rematch** starts a fresh game with the same settings, **Change setup** returns to setup
   with your previous choices and **Main menu** leaves the game. Leaving or resigning asks for confirmation first.
-- During play there is deliberately no undo, hint, evaluation bar or draw-offer button. Draws by rule are detected
-  automatically.
+- During play there is deliberately no undo, takeback, hint, evaluation bar or draw-offer button. Draws by rule are
+  detected automatically.
 
 ### Single Player
 
 1. Choose **Play → Single Player**.
 2. Pick one of the eleven opponents.
 3. Pick your side: White, Black or Random.
-4. Pick a time control (or **No timer**), then **Start game**.
+4. Optionally cap the bot's thinking time: Default, 0.5s, 1s, 2s, 3s, 5s or 10s.
+5. Pick a time control (or **No timer**), then **Start game**.
 
 The Stockfish engine loads in a Web Worker; opponent cards become interactive once "Stockfish is ready" appears.
 Your chosen colour is always shown at the bottom of the board, including when you play Black and the engine moves
-first. The engine's search time is capped by both its level and your remaining clock, so it will not flag itself by
-thinking too long on a short clock. With **No timer**, Stockfish thinks up to its normal level limit instead.
+first. The engine's search time is capped by its level or your chosen thinking time, by the safety limit from your
+remaining clock, and by time trouble: with the bot's own clock above `3:00` it uses 100% of its configured thinking
+time, from `3:00` down to `1:00` inclusive it uses 75% (25% faster), and under `1:00` it uses 25% (75% faster). Every
+level is capped, including the fixed-depth learning tiers, so the choice and speed-up always apply. With **No timer**,
+Stockfish thinks up to its configured limit (or the level's built-in default) without time-trouble scaling. The chosen
+thinking time is kept through **Rematch** and **Change setup**.
 
 | # | Opponent | Style | How it plays |
 | - | -------- | ----- | ------------ |
@@ -93,8 +119,11 @@ limiter off. The exact profiles live in `src/game/levels.ts`.
 
 White moves first, with White at the bottom of the board. Both players share the board and clocks (or play untimed).
 After every move the board flips so the player whose turn it is sits at the bottom: after White's move Black is at the
-bottom, after Black's reply White is at the bottom, and so on. When the game ends, choose **Analyze game**, **Rematch**, **Change setup**
-(which reopens Local Multiplayer setup with your previous time control) or **Main menu**.
+bottom, after Black's reply White is at the bottom, and so on. The waiting player can select their own pieces to queue
+a pre-move; it executes automatically once the opponent's move lands and the pre-move is still legal. Move review and
+right-drag green arrows work here too, and review keeps the live board orientation instead of flipping. When the game
+ends, choose **Analyze game**, **Rematch**, **Change setup** (which reopens Local Multiplayer setup with your previous
+time control) or **Main menu**.
 
 ### Post-game analysis
 
@@ -243,13 +272,22 @@ The check verifies:
   fullscreen On/Off round-trip, the sound switch, volume slider persistence, and that the Web Audio context actually
   starts and produces click sounds;
 - all eleven opponent names in order, interactive selection and engine readiness, side selection, presets, No timer,
-  custom time inputs and a full single-player game with an engine reply, running clock, resign, locked result and
-  rematch, plus an untimed single-player game that keeps playing after an hour-long clock jump;
+  custom time inputs, bot thinking-time options and the match panel summary, and a full single-player game with an
+  engine reply, running clock, resign, locked result and rematch that keeps the chosen thinking time, plus an untimed
+  single-player game that keeps playing after an hour-long clock jump;
+- single-player pre-moves (queued while the engine thinks, then played automatically when its turn arrives) and
+  thinking-time persistence through "Change setup";
 - a single-player game as Black with a flipped board (chosen colour at the bottom) and an engine opening move;
 - local multiplayer rule flows with measured audio cues: quiet moves, castling, captures, check, en passant, promotion
   picker, Scholar's mate, locked result dialog, post-game analysis (progress, classifications, mate review, keyboard
   stepping and returning to the result), rematch, resignation, "Change setup" and flag fall, plus an untimed local game
   that never flags even after a 24-hour clock jump;
+- in-game move review in Local Multiplayer: Previous/Next/Live controls, keyboard stepping, counter text, live
+  orientation preserved, read-only reviewed board, and no Undo/takeback button;
+- manual right-drag green arrows from occupied and empty squares, multiple arrows, right-click and Escape clearing,
+  clearing on review step and on live position change, and green-only arrow colours;
+- local pre-moves: waiting-side selection, queued indicator, Cancel pre-move, automatic execution after the opponent's
+  move, and clearing with the notice when the pre-move becomes illegal;
 - board auto-flipping in Local Multiplayer (White at the bottom first, then flipping to the side to move after each
   move);
 - manifest fields, icon files and dimensions, service-worker control, precache contents (including the engine JS/WASM),
@@ -276,20 +314,24 @@ scripts/
 src/
   assets/pieces/         Cburnett SVG chess pieces
   components/            AnalysisDialog, Button, Board, Dialog, Icons, PieceIcon, PlayerBar, TimeControlPicker
-  game/                  analysis, clock, engine client, levels, rules wrapper, result copy, time controls, types
+  game/                  analysis, clock, engine client, levels, premove helper, rules wrapper, result copy, time controls, types
   screens/               MainMenu, PlaySetup, SettingsScreen, GameScreen, WebsiteLanding
   settings/              settings persistence, themes, Web Audio sound engine
   App.tsx, main.tsx, pwa.ts, index.css
-tests/                   Vitest unit tests for analysis, clock, time controls, levels, rules, result copy, engine helpers, settings, PWA updates
+tests/                   Vitest unit tests for analysis, clock, time controls, levels, pre-moves, rules, result copy, engine helpers, settings, PWA updates
 ```
 
 ### How it works
 
 - **Rules**: `chess.js` is the source of truth for legality, SAN history and game-over detection. `src/game/rules.ts`
-  wraps it into an immutable snapshot consumed by React.
+  wraps it into an immutable snapshot consumed by React. `GameScreen` keeps one snapshot per ply for read-only move
+  review; `src/game/premove.ts` previews waiting-side moves on a turn-flipped FEN and validates them against the real
+  position when the turn arrives.
 - **Engine**: `src/game/engine.ts` runs `public/engine/stockfish-19-lite-single.js` in a Web Worker over UCI, with
-  handshake/guard timers, MultiPV parsing, weighted low-tier move selection and per-level think budgets.
-  The architecture is intentionally local-only: there is no server component.
+  handshake/guard timers, MultiPV parsing, weighted low-tier move selection and per-level think budgets. Every search
+  uses a `go movetime` cap, including fixed-depth tiers; `computeThinkBudget` applies the chosen thinking time, a
+  clock-safety share and the low-clock speed-up. The architecture is intentionally local-only: there is no server
+  component.
 - **Audio**: `src/settings/sound.ts` synthesizes every cue from oscillators and a generated noise buffer, with a
   master gain node and a piecewise cue map. Button clicks are played by the shared `Button` component and sound-aware
   raw controls; board moves trigger exactly one cue (checkmate overrides, check overlaps a delayed chime).
@@ -303,6 +345,9 @@ tests/                   Vitest unit tests for analysis, clock, time controls, l
   once and passes `UpdateState` down to `MainMenu` and `WebsiteLanding`, which render the **Update available** button
   only while a new version is waiting. Activating it sends skip-waiting to the new worker and reloads into it; there is
   no automatic reload path.
+- **Manual board annotations**: `Board` handles right-button pointer events on a board-relative grid, keeps a list of
+  arrows in an SVG overlay, and remounts its surface keyed by position and orientation so annotations and drags clear
+  on every move, review step, flip or new game.
 - **Fullscreen**: the Settings switch calls the browser Fullscreen API on the document root and listens to
   `fullscreenchange`, so it stays in sync with `Esc` and native browser controls.
 

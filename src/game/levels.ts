@@ -218,12 +218,61 @@ export function isDifficultyId(value: string): value is DifficultyId {
   return LEVEL_MAP.has(value as DifficultyId)
 }
 
+export interface BotThinkOption {
+  /** Milliseconds per move, or null for the opponent's built-in pacing. */
+  value: number | null
+  label: string
+}
+
+export const BOT_THINK_OPTIONS: BotThinkOption[] = [
+  { value: null, label: 'Default' },
+  { value: 500, label: '0.5s' },
+  { value: 1_000, label: '1s' },
+  { value: 2_000, label: '2s' },
+  { value: 3_000, label: '3s' },
+  { value: 5_000, label: '5s' },
+  { value: 10_000, label: '10s' },
+]
+
+export const LOW_CLOCK_FAST_THRESHOLD_MS = 180_000
+export const LOW_CLOCK_FASTER_THRESHOLD_MS = 60_000
+
+/** The configured cap, ignoring the low-clock speed-up. */
+export function resolveThinkCap(level: DifficultyLevel, overrideMs?: number | null): number {
+  return overrideMs !== null && overrideMs !== undefined && Number.isFinite(overrideMs) && overrideMs > 0
+    ? Math.round(overrideMs)
+    : level.profile.maxThinkMs
+}
+
 /**
- * Keeps the engine from spending more time than its remaining clock can afford.
- * The budget is capped well below the remaining time so a flag fall is never
+ * With little clock left the engine speeds up:
+ * - more than 3:00 left: full configured time
+ * - 3:00 down to 1:00 inclusive: 75% of configured time (25% faster)
+ * - under 1:00: 25% of configured time (75% faster)
+ */
+export function thinkTimeFactor(remainingMs: number): number {
+  if (remainingMs > LOW_CLOCK_FAST_THRESHOLD_MS) return 1
+  if (remainingMs >= LOW_CLOCK_FASTER_THRESHOLD_MS) return 0.75
+  return 0.25
+}
+
+export function formatThinkTime(ms: number): string {
+  const seconds = ms / 1_000
+  return `${Number.isInteger(seconds) ? seconds : Number(seconds.toFixed(1))}s`
+}
+
+/**
+ * Keeps the engine from spending more time than its remaining clock can afford,
+ * and applies the low-clock speed-up to the configured thinking time. The
+ * budget is capped well below the remaining time so a flag fall is never
  * caused by search latency.
  */
-export function computeThinkBudget(level: DifficultyLevel, remainingMs: number, incrementMs: number): number {
+export function computeThinkBudget(
+  level: DifficultyLevel,
+  remainingMs: number,
+  incrementMs: number,
+  overrideMs?: number | null,
+): number {
   if (remainingMs <= 0) return 0
 
   // Never gamble the game on the remaining milliseconds. Leave a safety reserve
@@ -236,7 +285,8 @@ export function computeThinkBudget(level: DifficultyLevel, remainingMs: number, 
   // During severe time trouble, ignore it and think for a tiny fraction of a second.
   const incrementSupport = remainingMs > 800 ? Math.min(incrementMs, 1000) * 0.15 : 0
   const share = Math.max(24, usable * 0.25 + incrementSupport)
-  const capped = Math.min(level.profile.maxThinkMs, share, usable)
+  const configured = resolveThinkCap(level, overrideMs) * thinkTimeFactor(remainingMs)
+  const capped = Math.min(configured, share, usable)
 
   return Math.max(1, Math.floor(capped))
 }

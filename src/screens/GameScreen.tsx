@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type Move, type Square } from 'chess.js'
 import { applyMoveToClock, createClock, freezeClock, remainingFor, type ChessClock } from '../game/clock'
 import { engineMoveToCoordinates, boardOrientationFor, getStockfish, type PromotionPiece } from '../game/engine'
-import { computeThinkBudget, getLevel } from '../game/levels'
+import { computeThinkBudget, formatThinkTime, getLevel, resolveThinkCap } from '../game/levels'
+import { buildPreMoveTargets, isMoveCapture, preMoveMoves, type PreMove } from '../game/premove'
 import { getResultCopy } from '../game/resultCopy'
 import { buildSnapshot, initialSnapshot, type GameSnapshot } from '../game/rules'
 import { TIME_PRESETS, isUntimed, timeControlKey, timeControlLabel } from '../game/timeControls'
@@ -18,6 +19,8 @@ import {
   AlertIcon,
   AnalysisIcon,
   ArrowLeftIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   ClockIcon,
   CpuIcon,
   CrownIcon,
@@ -39,9 +42,13 @@ interface GameScreenProps {
   onExitToMenu: () => void
 }
 
+type SelectionMode = 'live' | 'premove'
+
 interface PromotionRequest {
   from: Square
   to: Square
+  mode: SelectionMode
+  color: Color
 }
 
 const PROMOTION_OPTIONS: Array<{ piece: PromotionPiece; label: string }> = [
@@ -59,11 +66,6 @@ function otherColor(color: Color): Color {
   return color === 'w' ? 'b' : 'w'
 }
 
-function isCaptureMove(move: Move): boolean {
-  // chess.js flags en passant separately from ordinary captures.
-  return move.isCapture() || move.isEnPassant()
-}
-
 function playMoveCues(move: Move, next: GameSnapshot): void {
   if (next.result?.reason === 'checkmate') {
     sound.play('checkmate')
@@ -72,7 +74,7 @@ function playMoveCues(move: Move, next: GameSnapshot): void {
 
   const isCastle = move.isKingsideCastle() || move.isQueensideCastle()
   if (isCastle) sound.play('castle')
-  else if (isCaptureMove(move)) sound.play('capture')
+  else if (isMoveCapture(move)) sound.play('capture')
   else sound.play('move')
 
   if (next.inCheck) {
@@ -91,12 +93,15 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
   // Untimed games use an unreachable clock so turn tracking keeps working
   // while flag fall, low-time warnings and ticking are all bypassed.
   const initialMs = untimed ? Number.POSITIVE_INFINITY : config.timeControl.minutes * 60_000
+  const isSingle = config.mode === 'single'
   const level = config.difficulty ? getLevel(config.difficulty) : null
+  const configuredThinkMs = level ? resolveThinkCap(level, config.botThinkMs) : 0
 
   const [chess] = useState(() => new Chess())
 
   const [snapshot, setSnapshot] = useState<GameSnapshot>(() => initialSnapshot())
   const snapshotRef = useRef(snapshot)
+  const [positionHistory, setPositionHistory] = useState<GameSnapshot[]>(() => [snapshot])
   const [clock, setClock] = useState<ChessClock>(() => createClock(initialMs, Date.now()))
   const clockRef = useRef(clock)
 
@@ -111,8 +116,13 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
   }, [])
 
   const [selected, setSelected] = useState<Square | null>(null)
+  const [selectionMode, setSelectionMode] = useState<SelectionMode>('live')
   const [legalTargets, setLegalTargets] = useState<Map<Square, boolean>>(() => new Map())
   const [pendingPromotion, setPendingPromotion] = useState<PromotionRequest | null>(null)
+  const [preMove, setPreMoveState] = useState<PreMove | null>(null)
+  const preMoveRef = useRef<PreMove | null>(null)
+  const [preMoveNotice, setPreMoveNotice] = useState<string | null>(null)
+  const [reviewPly, setReviewPly] = useState<number | null>(null)
   const [thinking, setThinking] = useState(() => config.mode === 'single' && config.humanColor === 'b')
   const [engineError, setEngineError] = useState<string | null>(null)
   const [engineAttempt, setEngineAttempt] = useState(0)
@@ -121,13 +131,24 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
   const [resultVisible, setResultVisible] = useState(false)
   const [analysisOpen, setAnalysisOpen] = useState(false)
 
-  const isSingle = config.mode === 'single'
+  const isReviewing = reviewPly !== null
+  const viewingPly = isReviewing ? Math.min(reviewPly, snapshot.ply) : snapshot.ply
+  const viewSnapshot = isReviewing
+    ? (positionHistory[viewingPly] ?? positionHistory[positionHistory.length - 1] ?? snapshot)
+    : snapshot
+
   // Single Player: the human's chosen colour is always at the bottom.
   // Local Multiplayer: the board auto-flips so the side to move is at the
   // bottom. White starts at the bottom; after White's move Black is at the
-  // bottom, and after Black's reply White is at the bottom again.
+  // bottom, and after Black's reply White is at the bottom again. Reviewing
+  // keeps the live orientation so stepping through moves does not flip the board.
   const orientation: BoardOrientation = boardOrientationFor(isSingle ? config.humanColor : snapshot.turn)
   const isHumanTurn = !isSingle || snapshot.turn === config.humanColor
+  const waitingColor: Color | null = isSingle
+    ? snapshot.turn === config.humanColor
+      ? null
+      : config.humanColor
+    : otherColor(snapshot.turn)
   const engineFailed = engineError !== null
   const aiThinking =
     isSingle &&
@@ -136,20 +157,48 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
     thinking &&
     !engineFailed
 
-  const canInteract =
-    snapshot.status === 'playing' && isHumanTurn && pendingPromotion === null && !engineFailed && !resultVisible
+  const canLiveInteract =
+    snapshot.status === 'playing' && isHumanTurn && pendingPromotion === null && !engineFailed && !resultVisible && !isReviewing
+  const canPreMove =
+    snapshot.status === 'playing' &&
+    waitingColor !== null &&
+    pendingPromotion === null &&
+    !engineFailed &&
+    !resultVisible &&
+    !isReviewing
+  const canInteract = canLiveInteract || canPreMove
 
   const clearSelection = useCallback(() => {
     setSelected(null)
     setLegalTargets(new Map())
+    setSelectionMode('live')
+  }, [])
+
+  const clearPreMove = useCallback(() => {
+    preMoveRef.current = null
+    setPreMoveState(null)
+  }, [])
+
+  const armPreMove = useCallback((next: PreMove) => {
+    preMoveRef.current = next
+    setPreMoveState(next)
+    setPreMoveNotice(null)
   }, [])
 
   const selectSquare = useCallback(
-    (square: Square) => {
+    (square: Square, mode: SelectionMode, previewColor?: Color) => {
       const next = new Map<Square, boolean>()
-      for (const move of chess.moves({ square, verbose: true })) {
-        next.set(move.to, (next.get(move.to) ?? false) || isCaptureMove(move))
+      if (mode === 'premove') {
+        if (!previewColor) return
+        for (const [target, capture] of buildPreMoveTargets(chess, previewColor, square)) {
+          next.set(target, capture)
+        }
+      } else {
+        for (const move of chess.moves({ square, verbose: true })) {
+          next.set(move.to, (next.get(move.to) ?? false) || isMoveCapture(move))
+        }
       }
+      setSelectionMode(mode)
       setSelected(square)
       setLegalTargets(next)
     },
@@ -164,14 +213,18 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
       commitClock(finalClock)
       commitSnapshot({ ...current, status: 'over', result })
       clearSelection()
+      clearPreMove()
+      setPreMoveNotice(null)
       setPendingPromotion(null)
+      setReviewPly(null)
       setThinking(false)
       setResignDialog(false)
       setLeaveDialog(false)
     },
-    [clearSelection, commitClock, commitSnapshot],
+    [clearPreMove, clearSelection, commitClock, commitSnapshot],
   )
 
+  const attemptMoveRef = useRef<(from: string, to: string, promotion?: PromotionPiece) => boolean>(() => false)
   const attemptMove = useCallback(
     (from: string, to: string, promotion?: PromotionPiece): boolean => {
       const current = snapshotRef.current
@@ -198,20 +251,41 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
 
       commitClock(nextClock)
       commitSnapshot(nextSnapshot)
+      setPositionHistory((history) => [...history, nextSnapshot])
       clearSelection()
       setPendingPromotion(null)
+      playMoveCues(move, nextSnapshot)
+
       if (nextSnapshot.status === 'over') {
+        clearPreMove()
+        setPreMoveNotice(null)
+        setReviewPly(null)
         setResignDialog(false)
         setLeaveDialog(false)
         setThinking(false)
       } else {
         setThinking(isSingle && nextSnapshot.turn !== config.humanColor)
+
+        // A queued pre-move belongs to the side that was waiting. Once its turn
+        // arrives, validate it against the real position and play it at once.
+        const queued = preMoveRef.current
+        if (queued && queued.color === nextSnapshot.turn) {
+          clearPreMove()
+          setPreMoveNotice(null)
+          const applied = attemptMoveRef.current(queued.from, queued.to, queued.promotion)
+          if (!applied && snapshotRef.current.status === 'playing') {
+            setPreMoveNotice('Pre-move cleared — it was no longer legal.')
+          }
+        }
       }
-      playMoveCues(move, nextSnapshot)
       return true
     },
-    [chess, clearSelection, commitClock, commitSnapshot, config.humanColor, endGame, incrementMs, isSingle],
+    [chess, clearPreMove, clearSelection, commitClock, commitSnapshot, config.humanColor, endGame, incrementMs, isSingle],
   )
+
+  useEffect(() => {
+    attemptMoveRef.current = attemptMove
+  }, [attemptMove])
 
   // Flag fall: check the active clock frequently. Remaining time is always derived
   // from timestamps, so throttled timers in background tabs cannot add time.
@@ -238,8 +312,13 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
     let cancelled = false
 
     const budgetMs = untimed
-      ? level.profile.maxThinkMs
-      : computeThinkBudget(level, remainingFor(clockRef.current, snapshot.turn, Date.now()), incrementMs)
+      ? configuredThinkMs
+      : computeThinkBudget(
+          level,
+          remainingFor(clockRef.current, snapshot.turn, Date.now()),
+          incrementMs,
+          config.botThinkMs ?? null,
+        )
 
     engine
       .chooseMove({ fen: snapshot.fen, profile: level.profile, budgetMs })
@@ -270,7 +349,9 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
     }
   }, [
     attemptMove,
+    config.botThinkMs,
     config.humanColor,
+    configuredThinkMs,
     engineAttempt,
     incrementMs,
     isSingle,
@@ -289,29 +370,135 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
     return () => window.clearTimeout(id)
   }, [snapshot.result, snapshot.status])
 
-  // Escape closes the promotion picker or a confirm dialog.
+  // Clear a transient pre-move notice after a few seconds.
+  useEffect(() => {
+    if (!preMoveNotice) return
+    const id = window.setTimeout(() => setPreMoveNotice(null), 5000)
+    return () => window.clearTimeout(id)
+  }, [preMoveNotice])
+
+  const goToPrevious = useCallback(() => {
+    clearSelection()
+    setReviewPly((current) => {
+      const live = snapshotRef.current.ply
+      if (live === 0) return null
+      const viewed = current === null ? live : Math.min(current, live)
+      return Math.max(0, viewed - 1)
+    })
+  }, [clearSelection])
+
+  const goToNext = useCallback(() => {
+    clearSelection()
+    setReviewPly((current) => {
+      if (current === null) return null
+      const live = snapshotRef.current.ply
+      const next = Math.min(current, live) + 1
+      return next >= live ? null : next
+    })
+  }, [clearSelection])
+
+  const goToLive = useCallback(() => {
+    clearSelection()
+    setReviewPly(null)
+  }, [clearSelection])
+
+  // Escape closes dialogs, cancels a selection or pre-move, and returns to live;
+  // Left / Right step through the stored positions without ever undoing a move.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      if (pendingPromotion) {
-        setPendingPromotion(null)
-        clearSelection()
-      } else if (resignDialog) {
-        setResignDialog(false)
-      } else if (leaveDialog) {
-        setLeaveDialog(false)
+      if (event.defaultPrevented) return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+
+      if (event.key === 'Escape') {
+        if (pendingPromotion) {
+          setPendingPromotion(null)
+          clearSelection()
+        } else if (resignDialog) {
+          setResignDialog(false)
+        } else if (leaveDialog) {
+          setLeaveDialog(false)
+        } else if (!resultVisible && !analysisOpen) {
+          clearSelection()
+          if (preMoveRef.current) {
+            clearPreMove()
+            setPreMoveNotice(null)
+          }
+          setReviewPly(null)
+        }
+        return
+      }
+
+      if (pendingPromotion || resignDialog || leaveDialog || resultVisible || analysisOpen) return
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        goToPrevious()
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        goToNext()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [clearSelection, leaveDialog, pendingPromotion, resignDialog])
+  }, [
+    analysisOpen,
+    clearPreMove,
+    clearSelection,
+    goToNext,
+    goToPrevious,
+    leaveDialog,
+    pendingPromotion,
+    resignDialog,
+    resultVisible,
+  ])
 
-  const requestMove = (from: Square, to: Square) => {
-    const options = chess.moves({ square: from, verbose: true }).filter((move) => move.to === to)
+  const cancelArmedPreMove = () => {
+    clearPreMove()
+    setPreMoveNotice(null)
+    clearSelection()
+  }
+
+  const modeForPiece = (piece: { color: Color } | null | undefined): SelectionMode | null => {
+    if (!piece) return null
+    if (canLiveInteract && piece.color === snapshot.turn) return 'live'
+    if (canPreMove && waitingColor !== null && piece.color === waitingColor) return 'premove'
+    return null
+  }
+
+  const requestMove = (from: Square, to: Square, mode: SelectionMode) => {
+    let options: Move[]
+    if (mode === 'premove') {
+      if (!waitingColor) return
+      options = preMoveMoves(chess, waitingColor, from).filter((move) => move.to === to)
+    } else {
+      options = chess.moves({ square: from, verbose: true }).filter((move) => move.to === to)
+    }
     if (options.length === 0) return
+
     if (options.some((move) => move.isPromotion())) {
-      selectSquare(from)
-      setPendingPromotion({ from, to })
+      selectSquare(from, mode, mode === 'premove' ? (waitingColor ?? undefined) : undefined)
+      setPendingPromotion({
+        from,
+        to,
+        mode,
+        color: mode === 'premove' ? (waitingColor as Color) : snapshot.turn,
+      })
+      return
+    }
+
+    if (mode === 'premove') {
+      if (!waitingColor) return
+      armPreMove({ from, to, color: waitingColor })
+      clearSelection()
       return
     }
     attemptMove(from, to)
@@ -327,24 +514,32 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
         return
       }
       if (legalTargets.has(square)) {
-        requestMove(selected, square)
+        requestMove(selected, square, selectionMode)
         return
       }
-      if (piece && piece.color === snapshot.turn) {
-        selectSquare(square)
+      const nextMode = modeForPiece(piece)
+      if (nextMode) {
+        selectSquare(square, nextMode, nextMode === 'premove' ? (waitingColor ?? undefined) : undefined)
         return
       }
       clearSelection()
       return
     }
 
-    if (piece && piece.color === snapshot.turn) selectSquare(square)
+    if (preMove && preMove.from === square) {
+      cancelArmedPreMove()
+      return
+    }
+
+    const mode = modeForPiece(piece)
+    if (mode) selectSquare(square, mode, mode === 'premove' ? (waitingColor ?? undefined) : undefined)
   }
 
   const handleDragStart = (square: Square) => {
     if (!canInteract) return
     const piece = chess.get(square)
-    if (piece && piece.color === snapshot.turn) selectSquare(square)
+    const mode = modeForPiece(piece)
+    if (mode) selectSquare(square, mode, mode === 'premove' ? (waitingColor ?? undefined) : undefined)
   }
 
   const handleDropOnSquare = (from: Square, to: Square) => {
@@ -353,13 +548,30 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
       clearSelection()
       return
     }
-    requestMove(from, to)
+    const piece = chess.get(from)
+    const mode = modeForPiece(piece) ?? selectionMode
+    requestMove(from, to, mode)
   }
 
   const handlePromotion = (piece: PromotionPiece) => {
     if (!pendingPromotion) return
-    const { from, to } = pendingPromotion
+    const { from, to, mode, color } = pendingPromotion
     setPendingPromotion(null)
+
+    if (mode === 'premove') {
+      clearSelection()
+      if (snapshotRef.current.status !== 'playing') return
+      // The opponent moved while the picker was open; play it live if it is now
+      // this side's turn, otherwise keep it queued as the pre-move.
+      if (snapshotRef.current.turn === color) {
+        const applied = attemptMove(from, to, piece)
+        if (!applied) clearSelection()
+        return
+      }
+      armPreMove({ from, to, color, promotion: piece })
+      return
+    }
+
     const applied = attemptMove(from, to, piece)
     if (!applied) clearSelection()
   }
@@ -392,21 +604,21 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
 
   const movePairs = useMemo(() => {
     const pairs: Array<{ number: number; white?: string; black?: string }> = []
-    for (let index = 0; index < snapshot.history.length; index += 2) {
+    for (let index = 0; index < viewSnapshot.history.length; index += 2) {
       pairs.push({
         number: index / 2 + 1,
-        white: snapshot.history[index]?.san,
-        black: snapshot.history[index + 1]?.san,
+        white: viewSnapshot.history[index]?.san,
+        black: viewSnapshot.history[index + 1]?.san,
       })
     }
     return pairs
-  }, [snapshot.history])
+  }, [viewSnapshot.history])
 
   const movesListRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const list = movesListRef.current
     if (list) list.scrollTop = list.scrollHeight
-  }, [snapshot.ply])
+  }, [viewingPly])
 
   const result = snapshot.result
   const resultCopy = result ? getResultCopy(result, config) : null
@@ -435,8 +647,8 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
       avatar = 'king'
     }
 
-    const opponentCaptured = snapshot.capturedBy[otherColor(color)]
-    const advantage = capturedValue(snapshot.capturedBy[color]) - capturedValue(opponentCaptured)
+    const opponentCaptured = viewSnapshot.capturedBy[otherColor(color)]
+    const advantage = capturedValue(viewSnapshot.capturedBy[color]) - capturedValue(opponentCaptured)
 
     return {
       name,
@@ -446,7 +658,7 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
       thinking: isThinkingForColor,
       active: clock.active === color,
       clock,
-      captured: snapshot.capturedBy[color],
+      captured: viewSnapshot.capturedBy[color],
       materialAdvantage: advantage,
     }
   }
@@ -504,19 +716,104 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
           <PlayerBar side={topColor} {...topPlayer} untimed={untimed} />
           <div className="rounded-[22px] border border-[var(--border-strong)] bg-[var(--board-frame)] p-2 shadow-[0_34px_80px_-34px_rgba(0,0,0,0.85)] sm:p-2.5">
             <Board
-              board={snapshot.board}
+              board={viewSnapshot.board}
               orientation={orientation}
               interactive={canInteract}
-              movableColor={canInteract ? snapshot.turn : null}
+              movableColor={canLiveInteract ? snapshot.turn : null}
+              alternateMovableColor={canPreMove ? waitingColor : null}
+              selectionMode={selectionMode}
               selectedSquare={selected}
               targets={canInteract ? legalTargets : EMPTY_TARGETS}
-              lastMove={snapshot.lastMove}
-              checkSquare={snapshot.checkSquare}
+              lastMove={viewSnapshot.lastMove}
+              checkSquare={viewSnapshot.checkSquare}
+              preMove={preMove}
+              positionKey={`${viewSnapshot.fen}:${viewSnapshot.ply}`}
               onSquareClick={handleSquareClick}
               onDragStart={handleDragStart}
               onDropOnSquare={handleDropOnSquare}
             />
           </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_78%,transparent)] px-2.5 py-2 backdrop-blur-sm">
+            <div className="flex items-center gap-1.5" role="group" aria-label="Move review">
+              <Button
+                variant="surface"
+                size="sm"
+                className="h-9 w-9 px-0"
+                aria-label="Previous move"
+                title="Previous move (Left arrow)"
+                disabled={viewingPly <= 0}
+                onClick={goToPrevious}
+              >
+                <ChevronLeftIcon className="h-4 w-4" />
+              </Button>
+              <span
+                className="min-w-[8.75rem] text-center text-[11px] font-semibold text-[var(--muted)]"
+                aria-live="polite"
+                data-review-status
+              >
+                {isReviewing
+                  ? viewingPly === 0
+                    ? `Reviewing start position · ${snapshot.ply} ${snapshot.ply === 1 ? 'move' : 'moves'} played`
+                    : `Reviewing move ${viewingPly} of ${snapshot.ply}`
+                  : snapshot.ply === 0
+                    ? 'Start position'
+                    : `Live · move ${snapshot.ply}`}
+              </span>
+              <Button
+                variant="surface"
+                size="sm"
+                className="h-9 w-9 px-0"
+                aria-label="Next move"
+                title="Next move (Right arrow)"
+                disabled={!isReviewing || viewingPly >= snapshot.ply}
+                onClick={goToNext}
+              >
+                <ChevronRightIcon className="h-4 w-4" />
+              </Button>
+              {isReviewing && (
+                <Button variant="accent" size="sm" className="h-9 px-3" onClick={goToLive}>
+                  Live
+                </Button>
+              )}
+            </div>
+            <span className="text-[11px] leading-tight text-[var(--muted)]">
+              Right-drag on the board to draw a green arrow.
+            </span>
+          </div>
+
+          {preMove ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[color-mix(in_srgb,var(--accent)_38%,transparent)] bg-[var(--accent-soft)] px-3 py-2"
+              aria-live="polite"
+              data-premove="queued"
+            >
+              <span className="text-xs font-semibold text-[var(--text)]">
+                Pre-move queued:{' '}
+                <span className="font-mono text-[var(--accent)]">
+                  {preMove.from} → {preMove.to}
+                  {preMove.promotion ? `=${preMove.promotion.toUpperCase()}` : ''}
+                </span>
+              </span>
+              <Button variant="ghost" size="sm" className="h-8 px-2.5" onClick={cancelArmedPreMove}>
+                Cancel pre-move
+              </Button>
+            </div>
+          ) : preMoveNotice ? (
+            <div
+              className="rounded-2xl border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] px-3 py-2 text-xs font-semibold text-[var(--text)]"
+              aria-live="polite"
+              data-premove="cleared"
+            >
+              {preMoveNotice}
+            </div>
+          ) : canPreMove ? (
+            <div className="rounded-2xl border border-dashed border-[var(--border)] px-3 py-2 text-[11px] leading-relaxed text-[var(--muted)]">
+              <span className="font-semibold text-[var(--text)]">Pre-move:</span> select one of your pieces and its
+              destination while your opponent moves.
+            </div>
+          ) : null}
+
           <PlayerBar side={bottomColor} {...bottomPlayer} untimed={untimed} />
         </section>
 
@@ -632,8 +929,14 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
                 <div className="mt-1 truncate text-sm font-semibold leading-5 text-[var(--text)]">
                   {isSingle && level ? level.name : 'White vs Black'}
                 </div>
-                <div className="mt-1.5 text-[11px] text-[var(--muted)]">
-                  {isSingle ? `You play ${colorName(config.humanColor)}` : 'Pass and play'}
+                <div className="mt-1.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                  {isSingle
+                    ? `You play ${colorName(config.humanColor)} · ${
+                        config.botThinkMs
+                          ? `Thinks up to ${formatThinkTime(config.botThinkMs)}`
+                          : 'Default think time'
+                      }`
+                    : 'Pass and play'}
                 </div>
               </div>
             </div>
@@ -655,7 +958,11 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Moves</span>
               <span className="font-mono text-[11px] text-[var(--muted)]">
-                {snapshot.ply === 0 ? 'Start position' : `${movePairs.length} ${movePairs.length === 1 ? 'move' : 'moves'}`}
+                {viewSnapshot.ply === 0
+                  ? 'Start position'
+                  : `${movePairs.length} ${movePairs.length === 1 ? 'move' : 'moves'}${
+                      isReviewing ? ` of ${Math.ceil(snapshot.ply / 2)}` : ''
+                    }`}
               </span>
             </div>
 
@@ -715,9 +1022,11 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
             Choose your piece
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
-            {untimed
-              ? 'Your pawn reached the final rank. Choose its new piece.'
-              : 'Your pawn reached the final rank. Your clock is still running.'}
+            {pendingPromotion?.mode === 'premove'
+              ? 'Choose the piece your pawn will become when the pre-move is played.'
+              : untimed
+                ? 'Your pawn reached the final rank. Choose its new piece.'
+                : 'Your pawn reached the final rank. Your clock is still running.'}
           </p>
         </div>
         <div className="mt-5 grid grid-cols-4 gap-2">
@@ -733,7 +1042,7 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
               className="group flex cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] px-2 pb-3 pt-2 text-center transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <PieceIcon
-                color={snapshot.turn}
+                color={pendingPromotion?.color ?? snapshot.turn}
                 type={piece}
                 className="h-14 w-14 transition-transform duration-150 group-hover:scale-105"
               />

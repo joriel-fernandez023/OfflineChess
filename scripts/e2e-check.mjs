@@ -214,6 +214,29 @@ async function main() {
       await move(from, to)
       await waitForPlies(expectedPlies)
     }
+    const squareLocator = (square) => page.locator(`[role="gridcell"][data-square="${square}"]`)
+    const squareCenter = async (square) => {
+      const box = await squareLocator(square).boundingBox()
+      if (!box) throw new Error(`Square ${square} has no visible box`)
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    const rightDrag = async (from, to) => {
+      const start = await squareCenter(from)
+      const end = await squareCenter(to)
+      await page.mouse.move(start.x, start.y)
+      await page.mouse.down({ button: 'right' })
+      await page.mouse.move((start.x + end.x) / 2, (start.y + end.y) / 2, { steps: 5 })
+      await page.mouse.move(end.x, end.y, { steps: 8 })
+      await page.mouse.up({ button: 'right' })
+    }
+    const rightClickSquare = async (square) => {
+      const point = await squareCenter(square)
+      await page.mouse.move(point.x, point.y)
+      await page.mouse.down({ button: 'right' })
+      await page.mouse.up({ button: 'right' })
+    }
+    const arrowCount = () => page.locator('[data-arrow]').count()
+    const reviewStatus = async () => normalize(await page.locator('[data-review-status]').innerText())
 
     const clickButton = (name, scope = page) => scope.getByRole('button', { name }).click()
     const near = (value, target, tolerance) => Math.abs(value - target) <= tolerance
@@ -703,6 +726,22 @@ async function main() {
     assert((await page.locator('#custom-minutes').inputValue()) === '2', 'Custom minutes should accept 2')
     assert((await page.locator('#custom-increment').inputValue()) === '1', 'Custom increment should accept 1')
     await page.getByText('Custom · minutes + increment').waitFor()
+    const thinkGroup = page.getByRole('group', { name: 'Bot thinking time' })
+    const thinkLabels = await thinkGroup.getByRole('button').allInnerTexts()
+    console.log('  bot thinking times:', thinkLabels.join(', '))
+    assert(
+      thinkLabels.join('|') === 'Default|0.5s|1s|2s|3s|5s|10s',
+      `Expected Default, 0.5s, 1s, 2s, 3s, 5s and 10s bot thinking options, got ${thinkLabels.join(', ')}`,
+    )
+    await thinkGroup.getByRole('button', { name: '5s', exact: true }).click()
+    assert(
+      (await thinkGroup.getByRole('button', { name: '5s', exact: true }).getAttribute('aria-pressed')) === 'true',
+      'Selected bot thinking time should be pressed',
+    )
+    assert(
+      (await page.locator('main').innerText()).includes('Stockfish may think for up to 5s per move.'),
+      'Bot thinking time caption should explain the selection',
+    )
     await shot('04-setup-single.png')
     await clickButton('Start game')
 
@@ -710,6 +749,10 @@ async function main() {
     await page.waitForFunction(moveHistoryDone, 0)
     assert((await page.getByRole('gridcell').count()) === 64, 'Board should render 64 squares')
     assert((await statusText()).includes('Your move'), 'White human should move first')
+    assert(
+      (await page.locator('main').innerText()).includes('Thinks up to 5s'),
+      'Game match panel should show the chosen bot thinking time',
+    )
     assert(near(await clockSeconds('White'), 120, 2.5), 'White clock should start on the custom 2 minutes')
     assert(near(await clockSeconds('Black'), 120, 0.1), 'Black clock should start on the custom 2 minutes')
     const whiteSideTop = await page.getByRole('gridcell').first().getAttribute('aria-label')
@@ -762,8 +805,12 @@ async function main() {
     await page.getByRole('dialog').waitFor({ state: 'detached' })
     assert(near(await clockSeconds('White'), 120, 2.5), 'Rematch should restore the custom clock')
     assert(near(await clockSeconds('Black'), 120, 0.1), 'Rematch should restore the custom clock')
+    assert(
+      (await page.locator('main').innerText()).includes('Thinks up to 5s'),
+      'Rematch should keep the chosen bot thinking time',
+    )
     await page.getByRole('gridcell', { name: 'White Pawn on e2' }).waitFor()
-    console.log('  rematch reset the board and clocks')
+    console.log('  rematch reset the board, clocks and thinking time')
 
     await page.getByRole('button', { name: /Leave the game/ }).click()
     await page.getByRole('dialog').getByRole('heading', { name: 'Leave this game?' }).waitFor()
@@ -811,6 +858,64 @@ async function main() {
       assert(text.includes('No timer'), `${color} clock should still read No timer after moves, got "${text}"`)
     }
     await shot('05b-single-no-timer.png')
+    await leaveToMenu()
+
+    // ------------------------------------------------------------------
+    // 3c. Single Player: pre-move, bot thinking time and Change setup
+    // ------------------------------------------------------------------
+    console.log('3c. Single player: pre-move and thinking time persistence')
+    await clickButton(/^Play/)
+    await clickButton(/Single Player/)
+    await page.getByRole('heading', { name: 'Choose your opponent.' }).waitFor()
+    await page.getByText('Stockfish is ready').waitFor({ timeout: 30000 })
+    await page.getByRole('group', { name: 'Opponent difficulty' }).getByRole('button').nth(10).click()
+    await page.getByRole('group', { name: 'Choose your side' }).getByRole('button', { name: /White/ }).click()
+    await page.getByRole('group', { name: 'Bot thinking time' }).getByRole('button', { name: '3s', exact: true }).click()
+    await page.getByRole('group', { name: 'Time control presets' }).getByRole('button', { name: /^5 \+ 3/ }).click()
+    await clickButton('Start game')
+    await page.getByRole('grid', { name: 'Chess board' }).waitFor()
+    assert(
+      (await page.locator('main').innerText()).includes('Thinks up to 3s'),
+      'Modern Chess Engine should respect the chosen 3s thinking time',
+    )
+    assert(near(await clockSeconds('White'), 300, 2.5), '5 + 3 preset should start White on five minutes')
+
+    await move('d2', 'd4')
+    await page.getByText(/Stockfish is thinking/).waitFor()
+    await move('g1', 'f3')
+    await page.locator('[data-premove="queued"]').waitFor()
+    const singleQueueText = normalize(await page.locator('[data-premove="queued"]').innerText())
+    assert(singleQueueText.includes('g1 → f3'), `Single-player pre-move should show g1 → f3, got "${singleQueueText}"`)
+    await shot('05c-single-premove.png')
+    await waitForPlies(3, 25000)
+    const singlePremoveLine = await movesText()
+    console.log('  single player pre-move line:', singlePremoveLine)
+    assert(/^1\. d4 \S+ 2\. Nf3/.test(singlePremoveLine), `Single-player pre-move should play Nf3 automatically: ${singlePremoveLine}`)
+    assert((await page.locator('[data-premove="queued"]').count()) === 0, 'Queued pre-move indicator should clear after execution')
+    await page.getByRole('gridcell', { name: 'White Knight on f3', exact: true }).waitFor()
+    await shot('05d-single-premove-played.png')
+
+    await clickButton('Resign')
+    await page.getByRole('dialog').getByRole('button', { name: 'Resign game', exact: true }).click()
+    const premoveResult = await waitForResult('Stockfish wins')
+    await premoveResult.getByRole('button', { name: 'Change setup', exact: true }).click()
+    await page.getByRole('heading', { name: 'Choose your opponent.' }).waitFor()
+    assert(
+      (await page.getByRole('group', { name: 'Bot thinking time' }).getByRole('button', { name: '3s', exact: true }).getAttribute('aria-pressed')) === 'true',
+      'Change setup should keep the chosen bot thinking time',
+    )
+    assert(
+      (await page.getByRole('group', { name: 'Time control presets' }).getByRole('button', { name: /^5 \+ 3/ }).getAttribute('aria-pressed')) === 'true',
+      'Change setup should keep the chosen time control',
+    )
+    const reseededOpponent = page.getByRole('group', { name: 'Opponent difficulty' }).getByRole('button').nth(10)
+    assert((await reseededOpponent.getAttribute('aria-pressed')) === 'true', 'Change setup should keep the chosen opponent')
+    await clickButton('Start game')
+    await page.getByRole('grid', { name: 'Chess board' }).waitFor()
+    assert(
+      (await page.locator('main').innerText()).includes('Thinks up to 3s'),
+      'Restarting from Change setup should keep the chosen bot thinking time',
+    )
     await leaveToMenu()
 
     // ------------------------------------------------------------------
@@ -897,6 +1002,189 @@ async function main() {
     await page.getByText('+2', { exact: true }).waitFor()
     await shot('08-local-castle-capture.png')
     console.log('  local line:', await movesText())
+    await leaveToMenu()
+
+    // ------------------------------------------------------------------
+    // 5b. Local multiplayer: move review and manual green arrows
+    // ------------------------------------------------------------------
+    console.log('5b. Local multiplayer: move review and green annotations')
+    await startLocalGame(/^1 \+ 0/)
+    assert(
+      (await page.getByRole('button', { name: /undo|take ?back/i }).count()) === 0,
+      'Move review must not add an Undo or takeback button',
+    )
+    assert((await reviewStatus()) === 'Start position', `Fresh game should show Start position, got "${await reviewStatus()}"`)
+    await localMove('e2', 'e4', 1)
+    await localMove('e7', 'e5', 2)
+    await localMove('g1', 'f3', 3)
+    assert((await reviewStatus()) === 'Live · move 3', `Live review status mismatch: ${await reviewStatus()}`)
+    const liveOrientationTop = await page.getByRole('gridcell').first().getAttribute('aria-label')
+    assert(liveOrientationTop === 'White Rook on h1', `After 3 plies Black should be at the bottom, got ${liveOrientationTop}`)
+
+    // Right-drag draws a green arrow from occupied squares.
+    await rightDrag('e4', 'e5')
+    await page.locator('[data-arrow="e4-e5"]').waitFor()
+    assert((await arrowCount()) === 1, 'Right-drag should draw one annotation arrow')
+    // Right-drag works on empty squares too and keeps multiple arrows.
+    await rightDrag('a4', 'b6')
+    await page.locator('[data-arrow="a4-b6"]').waitFor()
+    assert((await arrowCount()) === 2, 'Multiple manual arrows should stay on the board')
+    const arrowStyles = await page.locator('[data-arrow]').evaluateAll((groups) =>
+      groups.map((group) => ({
+        key: group.getAttribute('data-arrow'),
+        lines: [...group.querySelectorAll('line')].map((line) => line.getAttribute('stroke')),
+        polygons: [...group.querySelectorAll('polygon')].map((polygon) => polygon.getAttribute('fill')),
+      })),
+    )
+    for (const arrow of arrowStyles) {
+      assert(arrow.lines.includes('#22c55e'), `Arrow ${arrow.key} should be green, got ${JSON.stringify(arrow.lines)}`)
+      assert(
+        arrow.polygons.length === 1 && arrow.polygons[0] === '#22c55e',
+        `Arrow ${arrow.key} should have a green head, got ${JSON.stringify(arrow.polygons)}`,
+      )
+      assert(
+        arrow.lines.every((stroke) => stroke === '#22c55e' || stroke?.startsWith('rgba(0, 0, 0')),
+        `Arrow ${arrow.key} must not use red or other colours: ${JSON.stringify(arrow.lines)}`,
+      )
+    }
+    await shot('08b-local-review-arrows.png')
+
+    // Right-click without dragging clears all arrows.
+    await rightClickSquare('a8')
+    await page.waitForFunction(() => document.querySelectorAll('[data-arrow]').length === 0)
+    assert((await arrowCount()) === 0, 'Right-clicking without dragging should clear annotations')
+
+    // Escape also clears arrows.
+    await rightDrag('e4', 'e5')
+    await page.locator('[data-arrow="e4-e5"]').waitFor()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.querySelectorAll('[data-arrow]').length === 0)
+    assert((await arrowCount()) === 0, 'Escape should clear manual arrows')
+
+    // Drawing an arrow and stepping back clears it and keeps the live orientation.
+    await rightDrag('d2', 'd4')
+    await page.locator('[data-arrow="d2-d4"]').waitFor()
+    await clickButton('Previous move')
+    assert((await reviewStatus()) === 'Reviewing move 2 of 3', `Previous move should review ply 2, got "${await reviewStatus()}"`)
+    await page.waitForFunction(() => document.querySelectorAll('[data-arrow]').length === 0)
+    assert((await arrowCount()) === 0, 'A review step should clear manual arrows')
+    await page.getByRole('gridcell', { name: 'White Pawn on e4', exact: true }).waitFor()
+    await page.getByRole('gridcell', { name: 'White Knight on g1', exact: true }).waitFor()
+    assert(
+      (await page.getByRole('gridcell').first().getAttribute('aria-label')) === 'White Rook on h1',
+      'Reviewing must keep the live board orientation instead of flipping',
+    )
+    assert(!(await movesText()).includes('Nf3'), `Reviewed move list should stop at ply 2: ${await movesText()}`)
+    assert((await page.getByRole('button', { name: 'Live', exact: true }).count()) === 1, 'Review should offer a Live button')
+
+    // Reviewed positions are read-only.
+    await squareLocator('g1').click({ force: true })
+    await page.waitForTimeout(150)
+    assert(
+      (await page.locator('[role="gridcell"][aria-selected="true"]').count()) === 0,
+      'Reviewed board must not select pieces',
+    )
+    assert(
+      (await squareLocator('e4').getAttribute('aria-label')) === 'White Pawn on e4',
+      'Reviewed board must not move pieces',
+    )
+
+    // Keyboard stepping and returning live.
+    await page.keyboard.press('ArrowLeft')
+    assert(
+      (await reviewStatus()).startsWith('Reviewing move 1 of 3'),
+      `ArrowLeft should step back to ply 1, got "${await reviewStatus()}"`,
+    )
+    await page.keyboard.press('ArrowRight')
+    assert((await reviewStatus()) === 'Reviewing move 2 of 3', `ArrowRight should step forward, got "${await reviewStatus()}"`)
+    await page.keyboard.press('ArrowRight')
+    assert((await reviewStatus()) === 'Live · move 3', `ArrowRight at the latest move should return live, got "${await reviewStatus()}"`)
+    await clickButton('Previous move')
+    await clickButton('Live')
+    assert((await reviewStatus()) === 'Live · move 3', `Live button should return to live, got "${await reviewStatus()}"`)
+    await page.getByRole('gridcell', { name: 'White Knight on f3', exact: true }).waitFor()
+
+    // Annotations also clear when a live move changes the position.
+    await rightDrag('e4', 'e5')
+    await page.locator('[data-arrow="e4-e5"]').waitFor()
+    await localMove('b8', 'c6', 4)
+    await page.waitForFunction(() => document.querySelectorAll('[data-arrow]').length === 0)
+    assert((await arrowCount()) === 0, 'A board position change should clear manual arrows')
+    await leaveToMenu()
+
+    // ------------------------------------------------------------------
+    // 5c. Local multiplayer: pre-moves
+    // ------------------------------------------------------------------
+    console.log('5c. Local multiplayer: pre-moves')
+    await startLocalGame(/^1 \+ 0/)
+    // White is to move, so Black (the waiting side) can select and queue a move.
+    await clickSquare('g8')
+    assert(
+      (await page.getByRole('grid', { name: 'Chess board' }).getAttribute('data-selection-mode')) === 'premove',
+      'Selecting the waiting side should enter pre-move mode',
+    )
+    await clickSquare('f6')
+    await page.locator('[data-premove="queued"]').waitFor()
+    assert(
+      (await normalize(await page.locator('[data-premove="queued"]').innerText())).includes('g8 → f6'),
+      'Queued pre-move should name the waiting side move',
+    )
+    await clickButton('Cancel pre-move')
+    assert((await page.locator('[data-premove="queued"]').count()) === 0, 'Cancel pre-move should disarm the queue')
+    assert(
+      (await page.locator('[role="gridcell"][aria-selected="true"]').count()) === 0,
+      'Cancel pre-move should also clear the selection',
+    )
+
+    await move('e7', 'e5')
+    await page.locator('[data-premove="queued"]').waitFor()
+    const queueText = normalize(await page.locator('[data-premove="queued"]').innerText())
+    assert(queueText.includes('e7 → e5'), `Queued pre-move should show e7 → e5, got "${queueText}"`)
+    await shot('08c-local-premove-queued.png')
+    await move('e2', 'e4')
+    await waitForPlies(2)
+    assert(
+      /^1\. e4 e5/.test(await movesText()),
+      `Black pre-move e5 should execute automatically after White's move: ${await movesText()}`,
+    )
+    assert((await page.locator('[data-premove="queued"]').count()) === 0, 'Pre-move indicator should clear after execution')
+    await page.getByRole('gridcell', { name: 'Black Pawn on e5', exact: true }).waitFor()
+    assert(
+      (await page.getByRole('gridcell').first().getAttribute('aria-label')) === 'Black Rook on a8',
+      'After the automatic pre-move and reply it should be White turn with White at the bottom',
+    )
+    await shot('08d-local-premove-played.png')
+    await leaveToMenu()
+
+    // A pre-move that becomes illegal is cleared with a notice.
+    await startLocalGame(/^1 \+ 0/)
+    await localMove('e2', 'e4', 1)
+    await localMove('e7', 'e5', 2)
+    await localMove('f1', 'c4', 3)
+    await localMove('b8', 'c6', 4)
+    await localMove('d1', 'h5', 5)
+    // Black is to move; White queues Qxf7, then ...g6 blocks the diagonal.
+    await move('h5', 'f7')
+    await page.locator('[data-premove="queued"]').waitFor()
+    assert(
+      (await normalize(await page.locator('[data-premove="queued"]').innerText())).includes('h5 → f7'),
+      'White should be able to queue Qxf7 while Black is to move',
+    )
+    await localMove('g7', 'g6', 6)
+    await page.locator('[data-premove="cleared"]').waitFor()
+    const clearedNotice = normalize(await page.locator('[data-premove="cleared"]').innerText())
+    assert(
+      clearedNotice.includes('Pre-move cleared — it was no longer legal.'),
+      `Illegal pre-move should show the cleared notice, got "${clearedNotice}"`,
+    )
+    await page.getByRole('gridcell', { name: 'White Queen on h5', exact: true }).waitFor()
+    await page.getByRole('gridcell', { name: 'Black Pawn on g6', exact: true }).waitFor()
+    assert(
+      (await movesText()).includes('3. Qh5 g6'),
+      `Blocked pre-move must not add a move: ${await movesText()}`,
+    )
+    assert((await arrowCount()) === 0, 'No annotation arrows should appear unexpectedly')
+    console.log('  pre-move execution and invalidation verified')
     await leaveToMenu()
 
     // ------------------------------------------------------------------
