@@ -255,7 +255,7 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
           </div>
 
           <div className="mt-7 grid gap-4 lg:grid-cols-[minmax(0,1.32fr)_minmax(0,0.9fr)] lg:items-start">
-            <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 shadow-[0_26px_70px_-48px_rgba(0,0,0,0.9)] sm:p-5">
+            <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 shadow-[0_26px_70px_-48px_rgba(0,0,0,0.9)] sm:p-5 lg:col-start-1 lg:row-start-1">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Step 01</div>
@@ -358,9 +358,8 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
               </div>
             </section>
 
-            <div className="space-y-4">
-              <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 sm:p-5">
-                <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Step 02</div>
+            <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 sm:p-5 lg:col-start-2 lg:row-start-1">
+              <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Step 02</div>
                 <h2 className="mt-0.5 font-display text-2xl font-semibold tracking-tight text-[var(--text)]">Your side</h2>
 
                 <div className="mt-3.5 grid grid-cols-3 gap-2" role="group" aria-label="Choose your side">
@@ -421,7 +420,7 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
                 </p>
               </section>
 
-              <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 sm:p-5">
+              <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 sm:p-5 lg:col-start-2 lg:row-start-2">
                 <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Step 03</div>
                 <h2 className="mt-0.5 font-display text-2xl font-semibold tracking-tight text-[var(--text)]">
                   Bot thinking time
@@ -465,35 +464,34 @@ export function PlaySetup({ seed, onStart, onExitToMenu }: PlaySetupProps) {
                 </p>
               </section>
 
-              <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 sm:p-5">
+              <section className="rounded-3xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] p-4 sm:p-5 lg:col-start-2 lg:row-start-3">
                 <div className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--muted)]">Step 04</div>
                 <TimeControlPicker value={timeControl} onChange={setTimeControl} />
               </section>
 
-              <section className="rounded-3xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 sm:p-5">
-                <EngineStatus
-                  state={engineState}
-                  message={engineError}
-                  onRetry={loadEngine}
-                />
-                <Button
-                  variant="primary"
-                  size="xl"
-                  fullWidth
-                  className="mt-3"
-                  disabled={engineState !== 'ready'}
-                  onClick={handleStart}
-                >
-                  <PlayIcon className="h-5 w-5" />
-                  Start game
-                </Button>
-                <p className="mt-2.5 text-center text-[11px] text-[var(--muted)]">
-                  {timeControl.untimed
-                    ? 'No timer — take as long as you like.'
-                    : 'Clocks start as soon as the board appears.'}
-                </p>
-              </section>
-            </div>
+            <section className="rounded-3xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 sm:p-5 lg:col-start-1 lg:row-start-2">
+              <EngineStatus
+                state={engineState}
+                message={engineError}
+                onRetry={loadEngine}
+              />
+              <Button
+                variant="primary"
+                size="xl"
+                fullWidth
+                className="mt-3"
+                disabled={engineState !== 'ready'}
+                onClick={handleStart}
+              >
+                <PlayIcon className="h-5 w-5" />
+                Start game
+              </Button>
+              <p className="mt-2.5 text-center text-[11px] text-[var(--muted)]">
+                {timeControl.untimed
+                  ? 'No timer — take as long as you like.'
+                  : 'Clocks start as soon as the board appears.'}
+              </p>
+            </section>
           </div>
         </main>
       )}
