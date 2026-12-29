@@ -321,7 +321,14 @@ export function GameScreen({ config, onRematch, onChangeSetup, onExitToMenu }: G
         )
 
     engine
-      .chooseMove({ fen: snapshot.fen, profile: level.profile, budgetMs })
+      .chooseMove({
+        fen: snapshot.fen,
+        profile: level.profile,
+        budgetMs,
+        // An explicitly chosen thinking time searches for the full budget on
+        // every level; the default keeps each level's built-in depth pacing.
+        useDepthCap: config.botThinkMs === null || config.botThinkMs === undefined,
+      })
       .then((move) => {
         if (cancelled) return
         setThinking(false)

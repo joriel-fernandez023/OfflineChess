@@ -14,15 +14,23 @@ export interface EngineSearchRequest {
   profile: EngineProfile
   /** Time the engine is allowed to think, already bounded by its remaining clock. */
   budgetMs: number
+  /**
+   * When true (the default), a level's depth cap may end the search before the
+   * budget is spent. A chosen thinking time turns this off so every level
+   * searches for the full movetime budget.
+   */
+  useDepthCap?: boolean
 }
 
 /**
- * Every level, including the fixed-depth learning tiers, is capped by the same
- * movetime budget so the chosen thinking time and low-clock speed-up always apply.
+ * Builds the UCI search command. A time-only search lets every level use the
+ * full chosen thinking time; only the default level pacing applies a depth cap.
  */
-export function moveSearchCommand(profile: EngineProfile, budgetMs: number): string {
+export function moveSearchCommand(profile: EngineProfile, budgetMs: number, useDepthCap = true): string {
   const movetime = Math.max(1, Math.round(budgetMs))
-  return profile.depth !== null ? `go movetime ${movetime} depth ${profile.depth}` : `go movetime ${movetime}`
+  return useDepthCap && profile.depth !== null
+    ? `go movetime ${movetime} depth ${profile.depth}`
+    : `go movetime ${movetime}`
 }
 
 export interface EngineAnalysisRequest {
@@ -371,7 +379,7 @@ export class StockfishClient {
       this.post(`setoption name MultiPV value ${profile.multiPv}`)
       this.post(`position fen ${job.request.fen}`)
 
-      this.post(moveSearchCommand(profile, budgetMs))
+      this.post(moveSearchCommand(profile, budgetMs, job.request.useDepthCap ?? true))
 
       guardMs = Math.max(1800, Math.round(budgetMs) + 1800)
     } else {

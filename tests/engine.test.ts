@@ -5,7 +5,7 @@ import {
   moveSearchCommand,
   parseUciMove,
 } from '../src/game/engine'
-import { getLevel } from '../src/game/levels'
+import { DIFFICULTY_LEVELS, getLevel } from '../src/game/levels'
 
 describe('engine move parsing', () => {
   it('parses ordinary UCI moves', () => {
@@ -43,12 +43,24 @@ describe('engine move parsing', () => {
     expect(boardOrientationFor('b')).toBe('black')
   })
 
-  it('applies the thinking-time cap to fixed-depth and full-strength searches alike', () => {
+  it('keeps level depth caps for default pacing', () => {
     const beginner = getLevel('beginner')
     const modern = getLevel('modern')
     expect(beginner.profile.fixedDepth).toBe(true)
     expect(moveSearchCommand(beginner.profile, 5_000)).toBe('go movetime 5000 depth 1')
     expect(moveSearchCommand(getLevel('advance-2').profile, 1_500)).toBe('go movetime 1500 depth 8')
     expect(moveSearchCommand(modern.profile, 1_500)).toBe('go movetime 1500')
+  })
+
+  it('searches by time alone on every level when a thinking time is chosen', () => {
+    for (const level of DIFFICULTY_LEVELS) {
+      expect(moveSearchCommand(level.profile, 5_000, false)).toBe('go movetime 5000')
+      const defaultCommand = moveSearchCommand(level.profile, 5_000)
+      if (level.profile.depth === null) {
+        expect(defaultCommand).toBe('go movetime 5000')
+      } else {
+        expect(defaultCommand).toBe(`go movetime 5000 depth ${level.profile.depth}`)
+      }
+    }
   })
 })

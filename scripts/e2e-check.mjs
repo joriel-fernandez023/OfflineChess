@@ -864,6 +864,7 @@ async function main() {
     await page.getByRole('heading', { name: 'Choose your opponent.' }).waitFor()
     await page.getByText('Stockfish is ready').waitFor({ timeout: 30000 })
     await page.getByRole('group', { name: 'Opponent difficulty' }).getByRole('button').nth(0).click()
+    await page.getByRole('group', { name: 'Bot thinking time' }).getByRole('button', { name: '2s', exact: true }).click()
     await page.getByRole('group', { name: 'Time control presets' }).getByRole('button', { name: /^No timer/ }).click()
     await page.getByText('No timer — take as long as you like.').waitFor()
     await clickButton('Start game')
@@ -878,8 +879,19 @@ async function main() {
       Date.now = () => realNow() + 3_600_000
     })
     try {
+      const beginnerThinkStart = Date.now()
       await move('e2', 'e4')
       await waitForPlies(2)
+      const beginnerThinkMs = Date.now() - beginnerThinkStart
+      console.log(`  Beginner thought for ${beginnerThinkMs}ms on the chosen 2s time`)
+      assert(
+        beginnerThinkMs >= 1_700,
+        `Beginner should use the chosen 2s thinking time, but replied after ${beginnerThinkMs}ms`,
+      )
+      assert(
+        beginnerThinkMs < 7_000,
+        `Beginner should stop near the chosen 2s thinking time, but took ${beginnerThinkMs}ms`,
+      )
       await page.waitForTimeout(500)
       assert((await page.getByRole('dialog').count()) === 0, 'Untimed single-player game must not end on time')
       assert((await statusText()).includes('Your move'), 'Untimed single-player game should continue normally')

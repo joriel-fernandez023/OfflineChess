@@ -29,8 +29,9 @@ Built with React 19, TypeScript, Vite, Tailwind CSS 4, `chess.js`, a local Stock
 - **Manual board arrows** — hold the right mouse button on any square (empty or occupied), drag to another square and
   release to draw a green arrow. Multiple arrows can be drawn; right-click without dragging or `Escape` clears them,
   and they clear automatically when the position changes, the board flips or you step through review.
-- **Adjustable bot thinking time** — before a single-player game, cap how long Stockfish may think per move
-  (Default, 0.5s, 1s, 2s, 3s, 5s or 10s). The choice persists through Rematch and Change setup.
+- **Adjustable bot thinking time** - before a single-player game, choose how long Stockfish may think per move
+  (Default, 0.5s, 1s, 2s, 3s, 5s or 10s). A chosen time makes every level search for that budget by time alone;
+  Default keeps each level's built-in depth cap. The choice persists through Rematch and Change setup.
 - **Board orientation** — in Single Player your chosen colour always stays at the bottom (White, Black or Random).
   Local Multiplayer starts with White at the bottom and flips after every move so the side to move is always at the
   bottom.
@@ -81,17 +82,17 @@ Built with React 19, TypeScript, Vite, Tailwind CSS 4, `chess.js`, a local Stock
 1. Choose **Play → Single Player**.
 2. Pick one of the eleven opponents.
 3. Pick your side: White, Black or Random.
-4. Optionally cap the bot's thinking time: Default, 0.5s, 1s, 2s, 3s, 5s or 10s.
+4. Optionally choose the bot's thinking time: Default, 0.5s, 1s, 2s, 3s, 5s or 10s.
 5. Pick a time control (or **No timer**), then **Start game**.
 
 The Stockfish engine loads in a Web Worker; opponent cards become interactive once "Stockfish is ready" appears.
 Your chosen colour is always shown at the bottom of the board, including when you play Black and the engine moves
-first. The engine's search time is capped by its level or your chosen thinking time, by the safety limit from your
-remaining clock, and by time trouble: with the bot's own clock above `3:00` it uses 100% of its configured thinking
-time, from `3:00` down to `1:00` inclusive it uses 75% (25% faster), and under `1:00` it uses 25% (75% faster). Every
-level is capped, including the fixed-depth learning tiers, so the choice and speed-up always apply. With **No timer**,
-Stockfish thinks up to its configured limit (or the level's built-in default) without time-trouble scaling. The chosen
-thinking time is kept through **Rematch** and **Change setup**.
+first. Choosing a thinking time (`0.5s`–`10s`) makes every level search by time alone for that full budget, so even
+Beginner actually thinks for the selected time; **Default** keeps each level's built-in depth cap and pacing. Search
+time is also bounded by the safety limit from the remaining clock and by time trouble: with the bot's own clock above
+`3:00` it uses 100% of its configured thinking time, from `3:00` down to `1:00` inclusive it uses 75% (25% faster), and
+under `1:00` it uses 25% (75% faster). With **No timer**, Stockfish uses the full chosen budget (or the level's built-in
+default) without time-trouble scaling. The chosen thinking time is kept through **Rematch** and **Change setup**.
 
 | # | Opponent | Style | How it plays |
 | - | -------- | ----- | ------------ |
@@ -328,8 +329,9 @@ tests/                   Vitest unit tests for analysis, clock, time controls, l
   review; `src/game/premove.ts` previews waiting-side moves on a turn-flipped FEN and validates them against the real
   position when the turn arrives.
 - **Engine**: `src/game/engine.ts` runs `public/engine/stockfish-19-lite-single.js` in a Web Worker over UCI, with
-  handshake/guard timers, MultiPV parsing, weighted low-tier move selection and per-level think budgets. Every search
-  uses a `go movetime` cap, including fixed-depth tiers; `computeThinkBudget` applies the chosen thinking time, a
+  handshake/guard timers, MultiPV parsing, weighted low-tier move selection and per-level think budgets. Default
+  pacing sends `go movetime` together with the level's depth cap; an explicitly chosen thinking time sends
+  `go movetime` alone so every level uses the full budget. `computeThinkBudget` applies the chosen thinking time, a
   clock-safety share and the low-clock speed-up. The architecture is intentionally local-only: there is no server
   component.
 - **Audio**: `src/settings/sound.ts` synthesizes every cue from oscillators and a generated noise buffer, with a
